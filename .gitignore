@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Regenerated plots (python rbs_analysis.py)
+Plots/
+
+# LaTeX build files
+*.aux
+*.log
+*.toc
+*.out
+*.synctex.gz
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

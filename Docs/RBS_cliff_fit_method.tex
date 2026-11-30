@@ -1,0 +1,266 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf,justification=raggedright,singlelinecheck=false]{caption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\setlist{itemsep=2pt,topsep=3pt}
+\newcommand{\erfc}{\operatorname{erfc}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Fitting RBS Spectra}
+\author{Joseph Derkin}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge can serve as one point of an energy calibration of the detector, which is the main purpose of the fit and the first step towards target thicknesses from the energy loss in the target; the calibration itself is discussed here but not yet performed. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data). It is demonstrated on two example data sets: four calibration targets (Ta, Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
+\end{abstract}
+
+\section{Introduction}
+
+In Rutherford backscattering spectrometry a beam of light ions scatters elastically from the nuclei of a target, and the energy spectrum of the backscattered particles is recorded at a fixed angle. Each element at the target surface produces a characteristic high-energy edge. The position of this edge identifies the element through the kinematics of the collision, and the edges of a set of known targets fix the energy calibration of the detector. The sharpness of an edge measures the energy resolution of the system, and the energy spread of the signal from a layer measures the thickness of that layer.
+
+This note describes the shape of RBS spectra for the target types met in practice (Section~\ref{sec:spectra}), the function used to fit the edges (Section~\ref{sec:function}), the meaning of the fitted parameters (Section~\ref{sec:parameters}), the fit procedure and input data in \code{rbs\_analysis.py} (Section~\ref{sec:procedure}), and the use of the fitted edges for an energy calibration (Section~\ref{sec:calibration}). Section~\ref{sec:examples} applies the method to the example spectra.
+
+\section{RBS Spectra}
+\label{sec:spectra}
+
+\subsection{Kinematics}
+
+A projectile of mass $m_1$ and energy $E_0$ that scatters elastically from a target nucleus of mass $m_2$ at laboratory angle $\theta$ leaves with energy $KE_0$, where the kinematic factor is~\cite{chu}
+\begin{equation}
+K=\left[\frac{m_1\cos\theta+\sqrt{m_2^2-m_1^2\sin^2\theta}}{m_1+m_2}\right]^2 .
+\label{eq:K}
+\end{equation}
+$K$ increases with $m_2$ and approaches 1 for heavy nuclei, so heavy elements appear at the high-energy end of the spectrum and light elements at the low-energy end. At backward angles the separation between neighbouring masses is largest, which is why RBS detectors are placed close to $180^\circ$. Only particles scattered at the surface emerge with exactly $KE_0$. A particle scattered at depth loses energy on the way in and on the way out, and is detected at a lower energy. The energy lost depends on the stopping power of the material traversed. The depth scale of a spectrum is therefore set by the stopping powers, and its height by the Rutherford cross section ($\propto Z_2^2/E^2$)~\cite{chu,simnra}. Figure~\ref{fig:targets} sketches the spectra of the target types discussed below.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{fig_target_types.png}
+\caption{Schematic RBS spectra (logarithmic scale) for (a) a thick target of a heavy element, (b) a heavy film on a light substrate, (c) a light film on a heavy substrate, and (d) a self-supporting foil. Dotted lines mark the surface energies $KE_0$. In (b) and (c) the substrate edge lies below $K_\mathrm{substrate}E_0$ by the energy lost in the film.}
+\label{fig:targets}
+\end{figure}
+
+\subsection{Thick (stopping) targets}
+
+A target thicker than the range of the beam gives a continuous spectrum from $KE_0$ down to zero energy (Fig.~\ref{fig:targets}a): a plateau that ends abruptly at $KE_0$ in a ``cliff''. Just below the edge the yield changes slowly with energy, because the cross section and the stopping powers change with depth. Over the few tens of channels used in a fit this change is well described by a straight line. The surface edge of a thick target is the cleanest case for the cliff fit.
+
+\subsection{Thin films on a substrate}
+
+A film of thickness $t$ on a thick substrate produces a peak, not a plateau. Its high-energy edge is at $K_\mathrm{f}E_0$ (scattering at the film surface) and its low-energy edge corresponds to scattering at the film--substrate interface. The width of the peak is the energy lost by the particles in the film, on the way in and out. In the surface-energy approximation~\cite{chu}
+\begin{equation}
+\Delta E_\mathrm{f} = [\varepsilon]\,N t ,\qquad
+[\varepsilon] = \frac{K_\mathrm{f}\,\varepsilon(E_0)}{\cos\theta_1}+\frac{\varepsilon(K_\mathrm{f}E_0)}{\cos\theta_2},
+\label{eq:dE}
+\end{equation}
+where $Nt$ is the areal density of the film, $\varepsilon$ the stopping cross section of the film material, and $\theta_1$, $\theta_2$ the angles between the target normal and the incoming and outgoing beams. The substrate contributes a continuum whose edge no longer sits at $K_\mathrm{s}E_0$. Particles reach the substrate with energy reduced by the film, and lose more on the way out, so the substrate edge is shifted down by an amount set by the film thickness. What the spectrum looks like depends on the relative masses of film and substrate.
+
+\paragraph{Heavy film on a light substrate} (Fig.~\ref{fig:targets}b). $K_\mathrm{f}>K_\mathrm{s}$, and if the film is thin enough the film peak lies entirely above the substrate edge. The film peak is then isolated, on a nearly zero background. Both its edges are clean, and its front edge can be fitted exactly as a thick-target edge, with a short plateau. This is the best case for an energy calibration with thin films. Examples 2 and 3 of Section~\ref{sec:examples} (Au and Cu on a light substrate) are of this type.
+
+\paragraph{Light film on a heavy substrate} (Fig.~\ref{fig:targets}c). $K_\mathrm{f}<K_\mathrm{s}$: the film peak sits on top of the large substrate continuum, with a small signal on a large background. Its edge can still be fitted if the background is treated as the sloped plateau of the substrate, but the precision is poorer. The substrate edge, on the other hand, is clean and is shifted down by the energy lost in the film. This shift is a sensitive measure of the film thickness, even when the film itself is barely visible.
+
+\paragraph{Similar masses.} When $K_\mathrm{f}\approx K_\mathrm{s}$, or when the film is thick, the film peak and the substrate continuum overlap. The edges are then no longer separable with a single cliff function, and a sum of cliff functions or a full spectrum simulation is needed.
+
+\subsection{Self-supporting (transmission) targets}
+
+A self-supporting foil has no substrate. Most of the beam passes through the foil, and the spectrum consists of the foil peak alone (Fig.~\ref{fig:targets}d), between $KE_0$ and $KE_0-\Delta E$, with $\Delta E$ given by Eq.~\eqref{eq:dE}. The front edge is a surface edge and is fitted like any other. The rear edge measures the foil thickness without any substrate signal underneath. In practice a weak, nearly flat continuum is often seen below the peak, from low-energy tailing of the detector response and from particles scattered by the target frame or collimators. Example~4 (C) and Experiment~2 (Au) of Section~\ref{sec:examples} are transmission targets.
+
+\subsection{Towards thickness measurements}
+
+Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. The procedure is described by Sargood~\cite{sargood} and will be added to the program later. The edge positions determined here are its starting point.
+
+\section{Fit Function}
+\label{sec:function}
+
+With $x$ the channel and $x_0$ the channel of the surface edge, the spectrum that an ideal detector would record near the edge is
+\begin{equation}
+S(x') = A\,\bigl[1+\alpha\,(x'-x_0)\bigr]\;\Theta(x_0-x'),
+\end{equation}
+where $A$ is the plateau height at the edge, $\alpha$ is the fractional slope per channel and $\Theta$ is the unit step. A negative $\alpha$ means the plateau rises towards lower channels, which is the usual case.
+
+The measured spectrum is $S$ folded with the response of the system, taken as a normalised Gaussian of standard deviation $\sigma$,
+\begin{equation}
+G(u) = \frac{1}{\sqrt{2\pi}\,\sigma}\,e^{-u^2/2\sigma^2}.
+\end{equation}
+Independent Gaussian contributions add in quadrature, $\sigma^2=\sigma_\mathrm{det}^2+\sigma_\mathrm{beam}^2+\sigma_\mathrm{straggling}^2+\dots$ At a surface edge straggling is negligible, so $\sigma$ is the detector and electronics resolution combined with the beam energy spread.
+
+With $u=x-x_0$ and $t=x'-x_0$ the convolution is
+\begin{equation}
+N(x)-B=\int_{-\infty}^{\infty} S(x')\,G(x-x')\,dx' = A\int_{-\infty}^{0}(1+\alpha t)\,G(u-t)\,dt .
+\end{equation}
+The substitution $s=u-t$ splits this into two elementary integrals,
+\begin{align}
+\int_{-\infty}^{0} G(u-t)\,dt &= \int_{u}^{\infty} G(s)\,ds = \tfrac12\,\erfc\!\left(\frac{u}{\sqrt2\,\sigma}\right),\\
+\int_{-\infty}^{0} t\,G(u-t)\,dt &= \int_{u}^{\infty} (u-s)\,G(s)\,ds
+ = \tfrac{u}{2}\,\erfc\!\left(\frac{u}{\sqrt2\,\sigma}\right) - \frac{\sigma}{\sqrt{2\pi}}\,e^{-u^2/2\sigma^2},
+\end{align}
+where $\int_u^\infty s\,G(s)\,ds=\sigma^2 G(u)$. Adding a constant background $B$ gives the cliff function
+\begin{equation}
+\boxed{\,N(x)=A\left\{\bigl[1+\alpha(x-x_0)\bigr]\,\frac12\erfc\!\left(\frac{x-x_0}{\sqrt2\,\sigma}\right)
+-\frac{\alpha\sigma}{\sqrt{2\pi}}\exp\!\left[-\frac{(x-x_0)^2}{2\sigma^2}\right]\right\}+B\,}
+\label{eq:cliff}
+\end{equation}
+with five parameters $(A, x_0, \sigma, \alpha, B)$. For $\alpha=0$ it reduces to the error-function step $N=\tfrac{A}{2}\erfc[(x-x_0)/\sqrt2\sigma]+B$. The function is shown in Fig.~\ref{fig:function}. The same function describes the front edge of a film or foil peak, as long as the fit window stays on the flat top of the peak and does not reach its rear edge.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{fig_cliff_function.png}
+\caption{The sharp sloped edge (dashed), the Gaussian response (shaded, $\pm\sigma$ marked) and their convolution, Eq.~\eqref{eq:cliff} (red), for $\alpha\sigma=-0.12$. When $\alpha\neq0$ the broadened curve is not symmetric about $x_0$, and its inflection point (dot) is shifted to $x_0+\alpha\sigma^2$.}
+\label{fig:function}
+\end{figure}
+
+\section{Fit Parameters}
+\label{sec:parameters}
+
+The first and second derivatives of Eq.~\eqref{eq:cliff} are
+\begin{equation}
+\frac{dN}{dx}=A\left[\frac{\alpha}{2}\erfc\!\left(\frac{u}{\sqrt2\sigma}\right)-G(u)\right],
+\qquad
+\frac{d^2N}{dx^2}=A\,G(u)\left(\frac{u}{\sigma^2}-\alpha\right).
+\end{equation}
+
+\paragraph{Edge position $x_0$.} The channel of the un-broadened edge, i.e.\ of the energy $KE_0$. This is the quantity used in the energy calibration (Section~\ref{sec:calibration}). For $\alpha=0$ it is also the half-height point and the inflection point of the measured curve.
+
+\paragraph{Inflection point $x_\mathrm{inf}=x_0+\alpha\sigma^2$.} The point where the measured curve is steepest ($d^2N/dx^2=0$). It differs from $x_0$ only when the plateau is sloped, and the difference is small: below 0.03 channel for the spectra of Experiment~1. The program reports both, but $x_0$ is the physically defined edge. With a sloped plateau the curve also does not pass through exactly half the step height at $x_0$: $N(x_0)=A\left(\tfrac12-\alpha\sigma/\sqrt{2\pi}\right)+B$.
+
+\paragraph{Width $\sigma$.} The Gaussian standard deviation in channels, i.e.\ the energy resolution at the edge. The 10\%--90\% rise distance of an $\alpha=0$ edge is $2.563\,\sigma$, and the full width at half maximum of the response is $2.355\,\sigma$.
+
+\paragraph{Plateau and background $A$, $\alpha$, $B$.} These describe the shape away from the edge. They are needed for a good fit but are not usually results in themselves. A positive $\alpha$ means the plateau falls towards low channels, which can occur on the top of a thin-film peak or when the window reaches a different structure.
+
+\paragraph{Resolution and uncertainty.} The width $\sigma$ and the uncertainty $\delta x_0$ describe different things. $\sigma$ is a property of the measurement system, the amount by which a perfectly sharp edge is smeared, and it does not shrink with more data. $\delta x_0$ and $\delta\sigma$ are statistical uncertainties of the fit and decrease as $1/\sqrt{N}$ with the number of counts. A resolution is quoted as $\sigma\pm\delta\sigma$ and an edge position as $x_0\pm\delta x_0$; for a well-populated edge $\delta x_0\ll\sigma$.
+
+\section{Fit Procedure and Input Data}
+\label{sec:procedure}
+
+\subsection{Fit}
+
+The counts in each channel are given errors $\sqrt{N_i}$, with 1.14 for empty channels. Equation~\eqref{eq:cliff} is fitted by weighted least squares to the channels $x_\mathrm{low}\le x_i\le x_\mathrm{high}$. The window should extend well below the edge, to fix the plateau and its slope, and a few $\sigma$ above it, to fix the background. It should not include other edges or peaks, and for a film or foil it must stay on the flat top of the peak. Windows are given in the run list or on the command line. An automatic option finds the highest-channel strong drop in the spectrum, makes a first fit, and sets the window to $x_0-10\sigma \dots x_0+6\sigma$; it serves as a starting point. The parameters are bounded by $A\ge0$, $\sigma>0$ and $x_\mathrm{low}\le x_0\le x_\mathrm{high}$, and a parameter that ends on a bound is flagged.
+
+The program reports all five parameters with their uncertainties from the covariance matrix, the inflection point, $\chi^2$, the number of degrees of freedom, and the scale factor $S=\sqrt{\chi^2/\mathrm{ndf}}$~\cite{pdg}, by which the uncertainties should be enlarged when $\chi^2/\mathrm{ndf}>1$. If a linear calibration $E=g\,x+b$ is supplied, $x_0$ and $\sigma$ are also given in keV.
+
+The model has known limitations. The Gaussian response does not describe low-energy tailing of the detector response, the linear plateau holds only over a limited window, and overlapping edges (unresolved isotopes, or film and substrate of similar mass) require a sum of cliff functions, which is not yet implemented.
+
+\subsection{Input data and binning}
+
+The program reads two kinds of input:
+\begin{itemize}[leftmargin=1.2em]
+\item \textbf{Histogram text files}, one row per channel: channel and counts (optionally an error column), or a single column of counts.
+\item \textbf{ROOT files}, given as \code{file.root:object}. The object is either a one-dimensional histogram (TH1), whose bin centres become the channel axis, or a branch of a tree holding event-by-event data, \code{tree/branch[i]}, where \code{[i]} selects one element of an array branch (for example one input of a multi-channel digitizer). Event data are histogrammed by the program, by default in one bin per unit of the recorded value. The binning can be chosen with \code{bins} and \code{range}.
+\end{itemize}
+Any spectrum can be rebinned (\code{rebin=N} merges $N$ adjacent bins). The channel axis of a spectrum is whatever its file defines, so fit windows and plot ranges are given in the units of that spectrum. Results from differently binned spectra of the same data are related by the bin width, and an energy calibration is valid only for the binning in which its edges were fitted.
+
+The runs of one experiment are listed in a run list, \code{Data/<experiment>/runs.txt}, one line per run:
+\begin{verbatim}
+  file   fit_low fit_high   [plot_low plot_high]   [options]
+\end{verbatim}
+Writing \code{auto} in place of the fit window selects the automatic window, and the options are \code{name=}, \code{rebin=}, \code{bins=} and \code{range=low:high}. Plots and results are written to \code{Plots/<experiment>/} and \code{Outputs/<experiment>/}.
+
+\section{Energy Calibration}
+\label{sec:calibration}
+
+The purpose of the edge fit is to tie channels to energies. For a surface edge the energy is known from kinematics alone: an element of mass $m_2$ at the surface gives an edge at $E=K(m_2)\,E_0$, Eq.~\eqref{eq:K}, independent of the target thickness or of what lies beneath. Each fitted edge position therefore gives one calibration point $(x_0,\,KE_0)$. Several targets measured under the same conditions (beam energy, angle, electronics settings and binning) give several points, and a linear fit
+\begin{equation}
+E = g\,x_0 + b
+\label{eq:cal}
+\end{equation}
+gives the gain $g$ (keV/channel) and the offset $b$. With two or more well-separated edges both parameters are determined; additional edges test the linearity. The uncertainty of each point is $\delta x_0$ (scaled by $S$ where appropriate), plus the uncertainty of $E_0$, which shifts all points together.
+
+Points must be surface edges. The front edge of a film or foil qualifies. The edge of a substrate under a film does not, since it is shifted by the energy lost in the film (Section~\ref{sec:spectra}). Natural elements with several isotopes give overlapping edges. For natural copper the $^{63}$Cu and $^{65}$Cu edges lie close together, and the fitted edge lies between them. In that case the abundance-weighted $K$ is a reasonable first approximation, but a fit with one cliff per isotope is more accurate.
+
+The calibration fit is not part of the program yet. Once it is, the calibrated spectrum is the input to the thickness determination of Eq.~\eqref{eq:dE}. The targets of Experiment~1 (Ta, Au, Cu and C) were chosen for this purpose: their edges span most of the spectrum, from the light C edge near channel 80 to the heavy Ta and Au edges near channel 310, which fixes both the gain and the offset.
+
+\section{Example Spectra}
+\label{sec:examples}
+
+Two example data sets are included with the program, in \code{Data/Experiment\_1/} and \code{Data/Experiment\_2/}.
+
+\subsection{Experiment 1: calibration targets}
+
+Four spectra were measured with a 2.2~MeV $^4$He beam and a silicon detector at $168^\circ$, recorded in 1024 channels: a thick Ta target (run\_1, stopping target), Au and natural Cu films on a light substrate (run\_2 and run\_3), and a self-supporting natural C foil (run\_4, transmission target). In run\_2 and run\_3 the film peaks lie well above the substrate edges (near channels 170 and 140), as expected for heavy films on a light substrate. Run\_3 also shows a small peak just above the Cu edge from the substrate, which must be kept out of the fit window. Table~\ref{tab:exp1} lists the fits, and Fig.~\ref{fig:run1} shows run\_1 as drawn by the program.
+
+\begin{table}[H]
+\centering\small
+\caption{Edge fits for Experiment~1. Windows include both ends. Uncertainties are statistical.}
+\label{tab:exp1}
+\begin{tabular}{l l c c c c}
+\toprule
+Run & Target & Window (channel) & $x_0$ (channel) & $\sigma$ (channel) & $\chi^2/\mathrm{ndf}$ \\
+\midrule
+run\_1 & thick Ta          & 265--320 & $309.228\pm0.041$ & $1.137\pm0.037$ & 70.3/51 \\
+run\_2 & Au film           & 298--319 & $311.837\pm0.040$ & $0.988\pm0.030$ & 29.1/17 \\
+run\_3 & natural Cu film   & 240--269 & $262.503\pm0.044$ & $1.526\pm0.036$ & 23.4/25 \\
+run\_4 & natural C foil    & 59--95   & $82.005\pm0.152$  & $1.193\pm0.174$ & 39.1/32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The edges are located to 0.04~channel for the heavy targets and to 0.15~channel for carbon, whose edge is weaker and sits on a sloping yield. The resolutions of 1.0--1.5 channels are typical of a silicon surface-barrier detector with MeV $\alpha$ particles. The larger width of the Cu edge reflects the two unresolved isotopes, whose edges are not resolved and are fitted here as one.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{fig_run_1.png}\hfill
+\includegraphics[width=0.49\linewidth]{fig_run_1_fitted.png}
+\caption{Run\_1 (thick Ta). Left: the spectrum as recorded. Right: the edge region with the fit of Eq.~\eqref{eq:cliff}; the fit results are given in the legend.}
+\label{fig:run1}
+\end{figure}
+
+\subsection{Experiment 2: self-supporting Au foil}
+
+The second data set is a single run (run008) on a self-supporting Au foil, from a separate experiment with a 16-bit digitizer. The same run is supplied in three formats, to show the input options:
+\begin{itemize}[leftmargin=1.2em]
+\item \code{run008.txt}: histogram text file with 8192 channels (channel $n$ covers digitizer values $(n-1)\cdot30000/8192$ to $n\cdot30000/8192$);
+\item \code{run008\_histos.root}: ROOT histograms with one bin per digitizer unit (65536 bins), rebinned to 8 units per bin for the fit;
+\item \code{run008\_raw.root}: the event-by-event ROOT tree, histogrammed by the program with the same binning as the text file.
+\end{itemize}
+Figure~\ref{fig:au} compares the run008 spectrum with the Au film on a substrate of Experiment~1. The film gives a narrow peak above the substrate continuum. The self-supporting foil gives a wide, flat-topped peak whose width is set by the foil thickness, with only a weak continuum below it (about 1\% of the peak height) and no substrate edge.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig_au_comparison.png}
+\caption{Au film on a light substrate (Experiment~1, run\_2) and self-supporting Au foil (Experiment~2, run008, shown with 8 channels per bin), logarithmic scale. The two experiments use different beams and electronics, so their channel scales are unrelated.}
+\label{fig:au}
+\end{figure}
+
+The front edge of the foil peak is fitted in each format (Table~\ref{tab:exp2}, Fig.~\ref{fig:run008}). The text file and the event data, binned identically, give the same fit ($\chi^2=250.9$ for 296 degrees of freedom in both), and the edge position agrees once expressed in the same units: $x_0=2580.58$ channels corresponds to $(2580.58-\tfrac12)\times30000/8192=9448.5$ digitizer units. The TH1, with a different binning, gives the same edge within its uncertainty. The resolution of $\sigma=20$ channels (74 digitizer units) reflects the fine binning of this data set rather than a poor detector. Its value in keV follows once the energy calibration is known.
+
+\begin{table}[H]
+\centering\small
+\caption{Front-edge fits for the self-supporting Au foil (Experiment~2) in the three input formats. Units: channels of the text file, digitizer units for the ROOT files.}
+\label{tab:exp2}
+\begin{tabular}{l c c c c}
+\toprule
+Input & Window & $x_0$ & $\sigma$ & $\chi^2/\mathrm{ndf}$ \\
+\midrule
+\code{run008.txt}         & 2400--2700 & $2580.58\pm0.37$ & $20.30\pm0.28$ & 250.9/296 \\
+\code{run008\_histos.root} (8 units/bin) & 8700--9900 & $9447.98\pm1.30$ & $75.30\pm1.02$ & 144.8/146 \\
+\code{run008\_raw.root} (as text file)   & 8787--9886 & $9448.52\pm1.36$ & $74.32\pm1.04$ & 250.9/296 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{fig_run008_fitted.png}
+\caption{Front edge of the self-supporting Au foil (\code{run008.txt}) with the fit of Eq.~\eqref{eq:cliff}.}
+\label{fig:run008}
+\end{figure}
+
+\begin{thebibliography}{9}
+\bibitem{chu} W.-K. Chu, J. W. Mayer and M.-A. Nicolet, \emph{Backscattering Spectrometry} (Academic Press, New York, 1978).
+\bibitem{simnra} M. Mayer, \emph{SIMNRA User's Guide}, Max-Planck-Institut f\"ur Plasmaphysik, Garching.
+\bibitem{sargood} D. G. Sargood, \emph{Charged particle reaction cross sections and nucleosynthesis}, Phys. Rep. \textbf{93}, 61 (1982).
+\bibitem{pdg} Particle Data Group, \emph{Review of Particle Physics}, Introduction and Statistics sections.
+\end{thebibliography}
+
+\end{document}

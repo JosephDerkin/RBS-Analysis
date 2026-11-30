@@ -1,0 +1,863 @@
+#!/usr/bin/env python3
+"""
+rbs_analysis.py -- general-purpose Rutherford Backscattering (RBS) spectrum tool.
+
+1. Reads RBS spectra from histogram text files or ROOT files (histograms or
+   event-by-event data). Runs are listed per experiment in
+   Data/<experiment>/runs.txt; plots and results go to Plots/<experiment>/
+   and Outputs/<experiment>/.
+2. Plots every spectrum as-is: data points with statistical error bars
+   (Plots/<run>.png).
+3. Fits the backscattering edge ("cliff") with a Gaussian-broadened, linearly
+   sloped step and reports
+     x0     edge position (channel)
+     sigma  Gaussian width = energy resolution at the edge (channel)
+   with their uncertainties, chi^2 and ndf.
+4. Writes the fit plots (Plots/<run>_fitted.png) and the results
+   (Outputs/cliff_fit_results.csv, Outputs/cliff_fit_summary.txt).
+
+The fit function and the meaning of every reported number are described in
+Docs/RBS_cliff_fit_method.pdf.
+
+Usage
+-----
+    python rbs_analysis.py                     # every Data/<experiment>/runs.txt
+    python rbs_analysis.py Data/Experiment_1/run_1.txt --window 265 320
+    python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
+    python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto        # ROOT TH1
+    python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
+    python rbs_analysis.py --gain 6.4 --offset 30                  # also in keV
+    python rbs_analysis.py --help
+
+Or from python / a notebook:
+    import rbs_analysis as rbs
+    spec = rbs.load_spectrum("Data/Experiment_1/run_1.txt")
+    result = rbs.fit_cliff(spec, window=(265, 320))
+    rbs.plot_cliff_fit(spec, result)
+"""
+
+import argparse
+import csv
+import math
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+from scipy import optimize
+from scipy.special import erf
+
+# Folder layout, relative to the folder that holds this script.
+RBS_DIR = Path(__file__).resolve().parent
+DATA_DIR = RBS_DIR / "Data"
+PLOT_DIR = RBS_DIR / "Plots"
+OUTPUT_DIR = RBS_DIR / "Outputs"
+
+# Error assigned to an empty channel.
+ZERO_COUNT_ERROR = 1.14
+
+# Automatic window: an edge must drop by at least this fraction of the
+# steepest drop in the search range.
+EDGE_MIN_FRACTION = 0.3
+
+# Bins shown on each side of the fit window in the fit plot.
+FIT_PLOT_MARGIN = 8
+
+
+# =============================================================================
+# Plot style
+# =============================================================================
+FONT_SIZE = 12                 # tick labels, legend
+LABEL_SIZE = FONT_SIZE + 4     # axis labels
+FIGSIZE = (8.0, 6.0)           # inches
+
+# Data points with statistical error bars, used for every spectrum.
+DATA_STYLE = dict(fmt="o", color="black", ecolor="black", markersize=2,
+                  capsize=2, elinewidth=0.8, label="Data")
+
+
+def set_plot_style():
+    """matplotlib defaults with STIX (Times-like) fonts and the sizes above."""
+    import matplotlib as mpl
+
+    mpl.rcdefaults()
+    mpl.rcParams.update({
+        "figure.figsize": FIGSIZE,
+        "font.size": FONT_SIZE,
+        "axes.titlesize": LABEL_SIZE,
+        "axes.labelsize": LABEL_SIZE,
+        "xtick.labelsize": FONT_SIZE,
+        "ytick.labelsize": FONT_SIZE,
+        "legend.fontsize": FONT_SIZE,
+        "legend.title_fontsize": FONT_SIZE,
+        "legend.framealpha": 1.0,      # opaque legend box
+        "grid.alpha": 0.5,
+        "font.family": "STIXGeneral",
+        "mathtext.fontset": "stix",
+    })
+
+
+# =============================================================================
+# 1. Reading spectra
+# =============================================================================
+def _poisson_errors(counts):
+    """sqrt(N), and ZERO_COUNT_ERROR for empty channels."""
+    errors = np.sqrt(np.clip(counts, 0.0, None))
+    errors[counts <= 0] = ZERO_COUNT_ERROR
+    return errors
+
+
+def _bin_edges_from_centers(centers):
+    """Bin edges for (nearly) uniformly spaced bin centres."""
+    centers = np.asarray(centers, dtype=float)
+    if centers.size < 2:
+        raise ValueError("a spectrum needs at least two channels")
+    half = 0.5 * np.diff(centers)
+    return np.concatenate(([centers[0] - half[0]],
+                           centers[:-1] + half,
+                           [centers[-1] + half[-1]]))
+
+
+def load_text_histogram(path):
+    """
+    Read a histogram text file. Columns are separated by spaces, tabs or
+    commas; '#' starts a comment and non-numeric header lines are skipped.
+        counts                     (channel = 0, 1, 2, ...)
+        channel  counts
+        channel  counts  error
+    """
+    rows = []
+    with open(path) as handle:
+        for line in handle:
+            line = line.split("#", 1)[0].replace(",", " ").strip()
+            if not line:
+                continue
+            try:
+                rows.append([float(value) for value in line.split()])
+            except ValueError:
+                continue  # header line such as "channel counts"
+    if not rows:
+        raise ValueError(f"{path}: no numeric data found")
+
+    ncols = {len(row) for row in rows}
+    if len(ncols) != 1:
+        raise ValueError(f"{path}: rows have different numbers of columns {ncols}")
+    table = np.array(rows)
+
+    if table.shape[1] == 1:
+        counts = table[:, 0]
+        channels = np.arange(counts.size, dtype=float)
+        errors = _poisson_errors(counts)
+    elif table.shape[1] == 2:
+        channels, counts = table[:, 0], table[:, 1]
+        errors = _poisson_errors(counts)
+    else:
+        channels, counts, errors = table[:, 0], table[:, 1], table[:, 2].copy()
+        errors[errors <= 0] = ZERO_COUNT_ERROR
+    return channels, counts, errors
+
+
+def load_root_histogram(path, root_object=None, nbins=None, hist_range=None):
+    """
+    Read a spectrum from a ROOT file (needs the uproot package).
+
+    root_object
+        None              the file's only TH1
+        "name"            that TH1 (directories allowed: "dir/name")
+        "tree/branch"     event-mode data, histogrammed here
+        "tree/branch[i]"  element i of an array branch (e.g. one ADC channel)
+    nbins, hist_range
+        Binning for event-mode data. Default: one bin per integer channel
+        from 0 to the largest value.
+    """
+    try:
+        import uproot
+    except ImportError as exc:
+        raise ImportError("reading ROOT files needs uproot (pip install uproot)") from exc
+
+    rootfile = uproot.open(path)
+    classes = rootfile.classnames()
+
+    if root_object is None:
+        hists = [name for name, cls in classes.items() if cls.startswith("TH1")]
+        if len(hists) != 1:
+            raise ValueError(
+                f"{path}: found {len(hists)} TH1 histograms; choose one with "
+                f"file.root:name or --root-object. Contents: {sorted(classes)}"
+            )
+        root_object = hists[0]
+
+    # An optional trailing "[i]" selects one element of an array branch.
+    index = None
+    name = root_object
+    if name.endswith("]") and "[" in name:
+        base, idx = name[:-1].rsplit("[", 1)
+        if idx.isdigit():
+            name, index = base, int(idx)
+
+    # --- histogram object --------------------------------------------------
+    hist = _find_root_item(rootfile, root_object) or _find_root_item(rootfile, name)
+    if hist is not None and hasattr(hist, "to_numpy"):
+        counts, edges = hist.to_numpy(flow=False)
+        counts = np.asarray(counts, dtype=float)
+        if counts.ndim != 1:
+            raise ValueError(f"{root_object} is not a 1-D histogram")
+        centers = 0.5 * (edges[:-1] + edges[1:])
+        errors = np.asarray(hist.errors(flow=False), dtype=float)
+        errors[errors <= 0] = ZERO_COUNT_ERROR
+        return centers, counts, errors
+
+    # --- event-mode branch: "tree/branch" ------------------------------------
+    parts = name.split("/")
+    for split in range(1, len(parts)):
+        tree = _find_root_item(rootfile, "/".join(parts[:split]))
+        if tree is None or not hasattr(tree, "arrays"):
+            continue
+        branch_name = "/".join(parts[split:])
+        matches = [key for key in tree.keys() if key == branch_name
+                   or key.split("[")[0] == branch_name]
+        if not matches:
+            continue
+        values = tree[matches[0]].array(library="np")
+        if values.dtype == object:  # jagged arrays: flatten
+            values = np.concatenate([np.ravel(v) for v in values])
+        values = np.asarray(values, dtype=float)
+        if values.ndim == 2:
+            if index is None:
+                raise ValueError(f"{matches[0]} is an array branch; add [index]")
+            values = values[:, index]
+        values = values[np.isfinite(values)]
+        if values.size == 0:
+            raise ValueError(f"{path}: branch '{root_object}' has no finite entries")
+        if hist_range is None:
+            hist_range = (-0.5, math.floor(values.max()) + 0.5)
+        if nbins is None:
+            nbins = int(round(hist_range[1] - hist_range[0]))
+        counts, edges = np.histogram(values, bins=nbins, range=hist_range)
+        counts = counts.astype(float)
+        return 0.5 * (edges[:-1] + edges[1:]), counts, _poisson_errors(counts)
+
+    raise KeyError(f"{path}: '{root_object}' is neither a TH1 nor tree/branch. "
+                   f"Contents: {sorted(classes)}")
+
+
+def _find_root_item(rootfile, key):
+    """rootfile[key], or None if it does not exist."""
+    try:
+        return rootfile[key]
+    except Exception:
+        return None
+
+
+def split_root_spec(spec):
+    """'file.root:object' -> (Path('file.root'), 'object'); anything else -> (Path, None)."""
+    text = str(spec)
+    if ".root:" in text:
+        file_part, obj = text.split(".root:", 1)
+        return Path(file_part + ".root"), obj or None
+    return Path(text), None
+
+
+def rebin_spectrum(channels, counts, errors, factor):
+    """Merge `factor` adjacent bins (leftover bins at the end are dropped)."""
+    factor = int(factor)
+    if factor <= 1:
+        return channels, counts, errors
+    n = (counts.size // factor) * factor
+    shape = (-1, factor)
+    channels = channels[:n].reshape(shape).mean(axis=1)
+    counts = counts[:n].reshape(shape).sum(axis=1)
+    errors = np.sqrt((np.where(errors[:n] == ZERO_COUNT_ERROR, 0.0, errors[:n]) ** 2)
+                     .reshape(shape).sum(axis=1))
+    errors[errors <= 0] = ZERO_COUNT_ERROR
+    return channels, counts, errors
+
+
+def load_spectrum(path, root_object=None, nbins=None, hist_range=None, rebin=1, name=None):
+    """
+    Load one spectrum and return a dictionary
+        name, file, channels, counts, errors, bin_edges
+    `path` is a histogram text file or a ROOT file; for ROOT, the object can
+    be given as root_object or as "file.root:object". The x axis is the one
+    stored in the file (text: first column; TH1: bin centres; event data:
+    the recorded value, binned with nbins/hist_range). rebin merges bins.
+    name (default: file name without extension) is used for titles and plots.
+    """
+    path, obj = split_root_spec(path)
+    root_object = root_object or obj
+    if path.suffix.lower() == ".root":
+        channels, counts, errors = load_root_histogram(path, root_object, nbins, hist_range)
+    else:
+        channels, counts, errors = load_text_histogram(path)
+    channels, counts, errors = rebin_spectrum(channels, counts, errors, rebin)
+
+    return {
+        "name": name or path.stem,
+        "file": str(path),
+        "channels": channels,
+        "counts": counts,
+        "errors": errors,
+        "bin_edges": _bin_edges_from_centers(channels),
+    }
+
+
+# =============================================================================
+# 2. The cliff (edge) function
+# =============================================================================
+def cliff_function(x, scale, x0, sigma, alpha, background):
+    """
+    Gaussian-broadened falling edge with a linearly sloped plateau:
+
+        N(x) = scale * { [1 + alpha (x - x0)] * 0.5 * erfc((x - x0) / (sqrt2 sigma))
+                         - alpha sigma / sqrt(2 pi) * exp(-(x - x0)^2 / (2 sigma^2)) }
+               + background
+
+        scale       plateau height just below the edge (counts / channel)
+        x0          edge position (channel)
+        sigma       Gaussian width = energy resolution (channel)
+        alpha       fractional plateau slope (1/channel); 0 = flat plateau
+        background  constant background (counts / channel)
+    """
+    x = np.asarray(x, dtype=float)
+    u = (x - x0) / (math.sqrt(2.0) * sigma)
+    step = 0.5 * (1.0 - erf(u))                                  # smeared step
+    slope_term = (1.0 + alpha * (x - x0)) * step                 # sloped plateau
+    gauss_term = alpha * sigma / math.sqrt(2.0 * math.pi) * np.exp(-u * u)
+    return scale * (slope_term - gauss_term) + background
+
+
+PARAMETER_NAMES = ["scale", "x0", "sigma", "alpha", "background"]
+
+
+# =============================================================================
+# 3. Fit window and starting values
+# =============================================================================
+def _smooth(counts, width=5):
+    """Moving average, used only to locate the edge."""
+    kernel = np.ones(width) / width
+    return np.convolve(counts, kernel, mode="same")
+
+
+def find_edge_window(spectrum, search_range=None, low_margin=None, high_margin=None):
+    """
+    Automatic fit window around the highest-channel falling edge in search_range.
+
+    An edge is a local maximum of the drop of the smoothed spectrum that is
+    at least EDGE_MIN_FRACTION of the steepest drop; the highest-channel one
+    is taken (surface edge of the heaviest element). The window reaches ~8
+    widths (at least 20 bins) below the edge and ~5 widths (at least 8
+    bins) above it. Check the fit plot; for spectra with several nearby
+    edges give the window by hand.
+    """
+    channels, counts = spectrum["channels"], spectrum["counts"]
+    mask = np.ones(channels.size, bool)
+    if search_range is not None:
+        mask = (channels >= search_range[0]) & (channels <= search_range[1])
+    idx = np.flatnonzero(mask)
+    if idx.size < 10:
+        raise ValueError("search range for the automatic edge is too small")
+
+    smooth = _smooth(counts)
+    drop = -np.gradient(smooth)
+    drop[~mask] = -np.inf
+    drop[: idx[0] + 3] = -np.inf          # moving-average end effects
+    drop[idx[-1] - 2:] = -np.inf
+    strong = drop >= EDGE_MIN_FRACTION * np.max(drop)
+    peaks = np.flatnonzero(strong[1:-1] & (drop[1:-1] >= drop[:-2]) & (drop[1:-1] >= drop[2:])) + 1
+    i_edge = int(peaks[-1]) if peaks.size else int(np.argmax(drop))
+
+    # Rough width: channels between 84% and 16% of the step height.
+    plateau = np.median(smooth[max(0, i_edge - 15): max(1, i_edge - 5)])
+    floor = np.median(smooth[i_edge + 5: i_edge + 15]) if i_edge + 6 < smooth.size else 0.0
+    above_84 = np.flatnonzero(smooth[:i_edge] > floor + 0.84 * (plateau - floor))
+    below_16 = np.flatnonzero(smooth[i_edge:] < floor + 0.16 * (plateau - floor))
+    i84 = above_84[-1] if above_84.size else i_edge - 1
+    i16 = i_edge + (below_16[0] if below_16.size else 1)
+    width = max(1, i16 - i84) / 2.0
+
+    # Margins are counted in bins, then converted to x units.
+    step = float(np.median(np.diff(channels)))
+    low_margin = low_margin or max(20, int(round(8 * width)))
+    high_margin = high_margin or max(8, int(round(5 * width)))
+    low = max(channels[idx[0]], channels[i_edge] - low_margin * step)
+    high = min(channels[idx[-1]], channels[i_edge] + high_margin * step)
+
+    # Second pass: a quick fit gives x0 and sigma; the final window reaches
+    # 10 sigma below and 6 sigma above the edge (at least 20 / 8 bins).
+    try:
+        first = fit_cliff(spectrum, (low, high))
+        x0, sigma = first["params"][1], first["params"][2]
+        if not first["at_bound"] and sigma > 0:
+            low = max(channels[idx[0]], x0 - max(20 * step, 10 * sigma))
+            high = min(channels[idx[-1]], x0 + max(8 * step, 6 * sigma))
+            low = float(channels[np.argmin(np.abs(channels - low))])
+            high = float(channels[np.argmin(np.abs(channels - high))])
+    except (RuntimeError, ValueError):
+        pass
+    return float(low), float(high)
+
+
+def initial_guess(x, y):
+    """Starting values estimated from the data in the window."""
+    n = x.size
+    plateau = float(np.mean(y[: max(3, n // 5)]))       # first 20 % of window
+    background = float(np.mean(y[-max(3, n // 8):]))    # last ~12 % of window
+    half = background + 0.5 * (plateau - background)
+    below = np.flatnonzero(y < half)
+    x0 = float(x[below[0]]) if below.size else float(x[n // 2])
+    step = float(np.median(np.diff(x))) if n > 1 else 1.0
+    return [max(plateau - background, 1.0), x0, 1.5 * step, 0.0, background]
+
+
+# =============================================================================
+# 4. Fitting
+# =============================================================================
+def fit_cliff(spectrum, window, fit_slope=True, alpha_bounds=(-np.inf, np.inf)):
+    """
+    Weighted least-squares fit of cliff_function to the channels in
+    window = (low, high), both ends included. fit_slope=False fixes alpha = 0.
+    Returns values, uncertainties, covariance, chi2, ndf and the inflection
+    point of the fitted curve.
+    """
+    low, high = window
+    channels = spectrum["channels"]
+    mask = (channels >= low) & (channels <= high)
+    x = channels[mask]
+    y = spectrum["counts"][mask]
+    dy = spectrum["errors"][mask]
+    n_free = 5 if fit_slope else 4
+    if x.size <= n_free:
+        raise ValueError(f"{spectrum['name']}: window {window} has only {x.size} channels")
+
+    p0 = initial_guess(x, y)
+    # Bounds: positive height and width, edge inside the window.
+    lower = [0.0, low, 1e-3, alpha_bounds[0], -np.inf]
+    upper = [np.inf, high, high - low, alpha_bounds[1], np.inf]
+    p0[3] = float(np.clip(p0[3], *alpha_bounds))
+
+    if fit_slope:
+        model = cliff_function
+    else:  # alpha fixed to zero
+        def model(xx, scale, x0, sigma, background):
+            return cliff_function(xx, scale, x0, sigma, 0.0, background)
+        del p0[3], lower[3], upper[3]
+
+    params, cov = optimize.curve_fit(
+        model, x, y, p0=p0, sigma=dy, absolute_sigma=True,
+        bounds=(lower, upper), maxfev=100000,
+    )
+
+    if not fit_slope:  # put alpha = 0 back so results always have 5 entries
+        params = np.insert(params, 3, 0.0)
+        cov = np.insert(np.insert(cov, 3, 0.0, axis=0), 3, 0.0, axis=1)
+
+    errors = np.sqrt(np.diag(cov))
+    residuals = (y - cliff_function(x, *params)) / dy
+    chi2 = float(np.sum(residuals ** 2))
+    ndf = int(x.size - n_free)
+    reduced = chi2 / ndf
+
+    scale, x0, sigma, alpha, background = params
+    # Inflection point x0 + alpha*sigma^2, error from the covariance.
+    grad = np.array([0.0, 1.0, 2.0 * alpha * sigma, sigma ** 2, 0.0])
+    inflection_err = float(np.sqrt(grad @ cov @ grad))
+
+    # Parameters that ended on a bound (their errors are not meaningful).
+    bounds_all = [(0.0, np.inf), (low, high), (1e-3, high - low), alpha_bounds, (-np.inf, np.inf)]
+    at_bound = [name for name, value, (lo, hi) in zip(PARAMETER_NAMES, params, bounds_all)
+                if (fit_slope or name != "alpha")
+                and (np.isclose(value, lo, atol=1e-6) or np.isclose(value, hi, atol=1e-6))]
+
+    return {
+        "window": (float(low), float(high)),
+        "fit_slope": fit_slope,
+        "params": params,
+        "errors": errors,
+        "covariance": cov,
+        "chi2": chi2,
+        "ndf": ndf,
+        "reduced_chi2": reduced,
+        "error_scale": max(1.0, math.sqrt(reduced)),   # S = sqrt(chi2/ndf), at least 1
+        "inflection": float(x0 + alpha * sigma ** 2),
+        "inflection_err": inflection_err,
+        "at_bound": at_bound,
+        "n_points": int(x.size),
+    }
+
+
+# =============================================================================
+# 5. Plots
+# =============================================================================
+def _save(fig, path, show):
+    import matplotlib.pyplot as plt
+
+    fig.savefig(path, dpi=300, bbox_inches="tight")
+    if show:
+        plt.show()
+    plt.close(fig)
+    return path
+
+
+def _make_room_for_legend(ax, legend, x, y_top, pad=0.04):
+    """
+    Raise the top of the y axis until nothing plotted (points incl. error
+    bars, fit curve) lies under the legend box, keeping a margin `pad`
+    (axes fraction). x, y_top: positions and upper ends of everything plotted.
+    """
+    ax.figure.canvas.draw()
+    box = legend.get_window_extent().transformed(ax.transAxes.inverted())
+    xmin, xmax = ax.get_xlim()
+    x_left = xmin + (box.x0 - pad) * (xmax - xmin)  # data x where the legend starts
+    under = (np.asarray(x) >= x_left) & np.isfinite(y_top)
+    if not under.any():
+        return
+    frac = max(box.y0 - pad, 0.1)                   # free height below the legend
+    log = ax.get_yscale() == "log"
+    ymin, ymax = ax.get_ylim()
+    top = float(np.max(np.asarray(y_top)[under]))
+    if log:
+        if top <= 0:
+            return
+        new_top = 10 ** (math.log10(ymin) + (math.log10(top) - math.log10(ymin)) / frac)
+    else:
+        new_top = ymin + (top - ymin) / frac
+    if new_top > ymax:
+        ax.set_ylim(ymin, new_top)
+
+
+def _finish_axes(ax, title):
+    """Title, axis labels, grid."""
+    ax.set_title(title)
+    ax.set_xlabel("Channel")
+    ax.set_ylabel("Counts")
+    ax.grid(True)
+
+
+def plot_spectrum(spectrum, xlim=None, log=False, show=False, plot_dir=PLOT_DIR):
+    """Plot one spectrum as-is. Title and file name: <run>."""
+    import matplotlib.pyplot as plt
+
+    channels, counts, errors = spectrum["channels"], spectrum["counts"], spectrum["errors"]
+    mask = np.ones(channels.size, bool)
+    if xlim is not None:
+        mask = (channels >= xlim[0]) & (channels <= xlim[1])
+
+    fig, ax = plt.subplots()
+    ax.errorbar(channels[mask], counts[mask], yerr=errors[mask], **DATA_STYLE)
+    ax.set_yscale("log" if log else "linear")
+    if xlim is not None:
+        ax.set_xlim(*xlim)
+    _finish_axes(ax, spectrum["name"])
+    legend = ax.legend(loc="upper right")
+    _make_room_for_legend(ax, legend, channels[mask], counts[mask] + errors[mask])
+    return _save(fig, plot_dir / f"{spectrum['name']}.png", show)
+
+
+def plot_cliff_fit(spectrum, result, calibration=None, show=False, plot_dir=PLOT_DIR):
+    """
+    Data around the fit window with the fitted curve; fit results in the
+    legend. Title and file name: <run> fitted.
+    """
+    import matplotlib.pyplot as plt
+
+    low, high = result["window"]
+    channels = spectrum["channels"]
+    margin = FIT_PLOT_MARGIN * float(np.median(np.diff(channels)))
+    mask = (channels >= low - margin) & (channels <= high + margin)
+    params, errors = result["params"], result["errors"]
+    x, y, dy = channels[mask], spectrum["counts"][mask], spectrum["errors"][mask]
+
+    fig, ax = plt.subplots()
+    ax.errorbar(x, y, yerr=dy, **DATA_STYLE)
+    fit_x = np.linspace(low, high, 500)
+    fit_y = cliff_function(fit_x, *params)
+    ax.plot(fit_x, fit_y, color="red", linewidth=2, zorder=5, label="Fit")
+
+    lines = [
+        rf"$\chi^2$/ndf: {result['reduced_chi2']:.2f}",
+        rf"$\chi^2$: {result['chi2']:.2f}, ndf: {result['ndf']}",
+        rf"$x_0$ = {params[1]:.2f} $\pm$ {errors[1]:.2f} ch",
+        rf"$\sigma$ = {params[2]:.2f} $\pm$ {errors[2]:.2f} ch",
+    ]
+    if calibration is not None:
+        gain, offset = calibration
+        lines.append(rf"$E_0$ = {gain * params[1] + offset:.1f} keV, "
+                     rf"$\sigma$ = {abs(gain) * params[2]:.1f} keV")
+
+    _finish_axes(ax, f"{spectrum['name']} fitted")
+    legend = ax.legend(loc="upper right", title="\n".join(lines))
+    _make_room_for_legend(ax, legend, np.concatenate([x, fit_x]),
+                          np.concatenate([y + dy, fit_y]))
+    return _save(fig, plot_dir / f"{spectrum['name']}_fitted.png", show)
+
+
+# =============================================================================
+# 6. Output tables
+# =============================================================================
+RESULT_COLUMNS = [
+    "name", "file", "fit_low", "fit_high", "window_source", "n_points",
+    "slope_fitted",
+    "x0_ch", "x0_err_ch", "sigma_ch", "sigma_err_ch",
+    "alpha_per_ch", "alpha_err_per_ch", "scale", "scale_err",
+    "background", "background_err", "inflection_ch", "inflection_err_ch",
+    "chi2", "ndf", "chi2_per_ndf", "error_scale_S", "params_at_bound",
+    "x0_keV", "x0_err_keV", "sigma_keV", "sigma_err_keV",
+]
+
+
+def result_row(spectrum, result, window_source, calibration=None):
+    """One row of the results table."""
+    p, e = result["params"], result["errors"]
+    row = {
+        "name": spectrum["name"], "file": _relative(spectrum["file"]),
+        "fit_low": result["window"][0], "fit_high": result["window"][1],
+        "window_source": window_source, "n_points": result["n_points"],
+        "slope_fitted": result["fit_slope"],
+        "x0_ch": p[1], "x0_err_ch": e[1], "sigma_ch": p[2], "sigma_err_ch": e[2],
+        "alpha_per_ch": p[3], "alpha_err_per_ch": e[3], "scale": p[0], "scale_err": e[0],
+        "background": p[4], "background_err": e[4],
+        "inflection_ch": result["inflection"], "inflection_err_ch": result["inflection_err"],
+        "chi2": result["chi2"], "ndf": result["ndf"], "chi2_per_ndf": result["reduced_chi2"],
+        "error_scale_S": result["error_scale"],
+        "params_at_bound": ";".join(result["at_bound"]),
+    }
+    if calibration is not None:
+        gain, offset = calibration
+        row.update({
+            "x0_keV": gain * p[1] + offset, "x0_err_keV": abs(gain) * e[1],
+            "sigma_keV": abs(gain) * p[2], "sigma_err_keV": abs(gain) * e[2],
+        })
+    return row
+
+
+def write_results(rows, output_dir, provenance):
+    """Write Outputs/cliff_fit_results.csv (all numbers) and a readable summary."""
+    csv_path = output_dir / "cliff_fit_results.csv"
+    with open(csv_path, "w", newline="") as handle:
+        handle.write(f"# {provenance}\n")
+        writer = csv.DictWriter(handle, fieldnames=RESULT_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: (f"{v:.8g}" if isinstance(v, float) else v)
+                             for k, v in row.items()})
+
+    txt_path = output_dir / "cliff_fit_summary.txt"
+    with open(txt_path, "w") as handle:
+        handle.write(f"RBS cliff fits  --  {provenance}\n")
+        handle.write("Uncertainties: 1 standard deviation from the fit covariance.\n")
+        handle.write("S = sqrt(chi2/ndf) (at least 1) is the factor to scale them by.\n\n")
+        header = (f"{'run':<16}{'window':>12}{'x0 (ch)':>20}{'sigma (ch)':>17}"
+                  f"{'alpha (1/ch)':>21}{'chi2/ndf':>14}{'S':>6}")
+        handle.write(header + "\n" + "-" * len(header) + "\n")
+        for r in rows:
+            handle.write(
+                f"{r['name'][:15]:<16}"
+                f"{int(r['fit_low']):>6}-{int(r['fit_high']):<5}"
+                f"{r['x0_ch']:>12.3f} ± {r['x0_err_ch']:<5.3f}"
+                f"{r['sigma_ch']:>9.3f} ± {r['sigma_err_ch']:<5.3f}"
+                f"{r['alpha_per_ch']:>11.5f} ± {r['alpha_err_per_ch']:<7.5f}"
+                f"{r['chi2']:>8.1f}/{r['ndf']:<4}{r['error_scale_S']:>6.2f}"
+                + (f"   at bound: {r['params_at_bound']}" if r["params_at_bound"] else "")
+                + "\n"
+            )
+        if rows and "x0_keV" in rows[0]:
+            handle.write("\nIn energy (linear calibration given on the command line):\n")
+            for r in rows:
+                handle.write(f"{r['name'][:15]:<16} E0 = {r['x0_keV']:9.2f} ± {r['x0_err_keV']:.2f} keV"
+                             f"   sigma = {r['sigma_keV']:6.2f} ± {r['sigma_err_keV']:.2f} keV\n")
+    return csv_path, txt_path
+
+
+def _relative(path):
+    """Path relative to the RBS folder when possible."""
+    try:
+        return str(Path(path).resolve().relative_to(RBS_DIR))
+    except ValueError:
+        return str(path)
+
+
+def _provenance():
+    """Date (and git commit if available), written into the output files."""
+    try:
+        commit = subprocess.run(["git", "-C", str(RBS_DIR), "rev-parse", "--short", "HEAD"],
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        commit = ""
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    return f"rbs_analysis.py, {stamp}" + (f", git {commit}" if commit else "")
+
+
+# =============================================================================
+# 7. Run list and command line
+# =============================================================================
+RUN_OPTIONS = ("name", "rebin", "bins", "range")
+
+
+def read_run_list(path):
+    """
+    Read a run list (Data/<experiment>/runs.txt). One run per line:
+        file  fit_low fit_high  [plot_low plot_high]  [options]
+    "auto" in place of fit_low fit_high gives an automatic window. Options
+    are key=value words: name=..., rebin=N, and for event-mode ROOT data
+    bins=N and range=LOW:HIGH.
+    """
+    path = Path(path)
+    runs = []
+    with open(path) as handle:
+        for number, line in enumerate(handle, 1):
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            options = dict(f.split("=", 1) for f in fields[1:] if "=" in f)
+            rest = [f for f in fields[1:] if "=" not in f]
+            unknown = set(options) - set(RUN_OPTIONS)
+            try:
+                if unknown:
+                    raise ValueError(f"unknown option(s) {sorted(unknown)}")
+                if rest and rest[0].lower() == "auto":
+                    window, rest = None, rest[1:]
+                elif len(rest) >= 2:
+                    window, rest = (float(rest[0]), float(rest[1])), rest[2:]
+                else:
+                    window = None
+                xlim = (float(rest[0]), float(rest[1])) if len(rest) >= 2 else None
+                hist_range = (tuple(float(v) for v in options["range"].split(":"))
+                              if "range" in options else None)
+                runs.append({
+                    "file": path.parent / fields[0], "window": window, "xlim": xlim,
+                    "name": options.get("name"),
+                    "rebin": int(options.get("rebin", 1)),
+                    "nbins": int(options["bins"]) if "bins" in options else None,
+                    "hist_range": hist_range,
+                })
+            except ValueError as exc:
+                raise ValueError(f"{path}, line {number}: {line.strip()!r}: {exc}") from exc
+    return runs
+
+
+def find_run_lists(data_dir=DATA_DIR):
+    """Data/runs.txt and every Data/<experiment>/runs.txt."""
+    lists = [data_dir / "runs.txt"] if (data_dir / "runs.txt").exists() else []
+    return lists + sorted(data_dir.glob("*/runs.txt"))
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Plot RBS spectra and fit the backscattering edge (cliff).",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("files", nargs="*",
+                        help="histogram text files or ROOT files (file.root:object); "
+                             "if none are given, the run lists are used")
+    parser.add_argument("--runs", nargs="+",
+                        help="run list(s); default: Data/runs.txt and Data/*/runs.txt")
+    window_group = parser.add_mutually_exclusive_group()
+    window_group.add_argument("--window", nargs=2, type=float, metavar=("LOW", "HIGH"),
+                              help="fit window in channels (both ends included) for the files given")
+    window_group.add_argument("--auto", action="store_true",
+                              help="choose every fit window automatically (within --xlim)")
+    parser.add_argument("--xlim", nargs=2, type=float, metavar=("LOW", "HIGH"),
+                        help="channel range for the spectrum plots and the automatic edge search")
+    parser.add_argument("--rebin", type=int, default=1, help="merge this many adjacent bins")
+    parser.add_argument("--no-slope", action="store_true",
+                        help="fix alpha = 0 (flat plateau, 4-parameter fit)")
+    parser.add_argument("--alpha-max", type=float, default=None,
+                        help="upper bound on alpha (e.g. 0 forbids a rising plateau)")
+    parser.add_argument("--gain", type=float, help="energy calibration gain (keV/channel)")
+    parser.add_argument("--offset", type=float, default=0.0, help="energy calibration offset (keV)")
+    parser.add_argument("--root-object", help="TH1 name or tree/branch[index] for ROOT files")
+    parser.add_argument("--nbins", type=int, help="number of bins for event-mode ROOT data")
+    parser.add_argument("--range", nargs=2, type=float, metavar=("LOW", "HIGH"), dest="hist_range",
+                        help="histogram range for event-mode ROOT data")
+    parser.add_argument("--log", action="store_true", help="log y axis for the spectrum plots")
+    parser.add_argument("--no-fit", action="store_true", help="only plot the spectra")
+    parser.add_argument("--show", action="store_true", help="also show the plots on screen")
+    parser.add_argument("--plot-dir", default=str(PLOT_DIR))
+    parser.add_argument("--output-dir", default=str(OUTPUT_DIR))
+    return parser.parse_args(argv)
+
+
+def analyse_runs(runs, args, plot_dir, output_dir, calibration, alpha_bounds):
+    """Plot and fit a list of runs; write one results table for them."""
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for run in runs:
+        spec = load_spectrum(run["file"], args.root_object, nbins=run["nbins"],
+                             hist_range=run["hist_range"], rebin=run["rebin"], name=run["name"])
+        plot_spectrum(spec, xlim=run["xlim"], log=args.log, show=args.show, plot_dir=plot_dir)
+        print(f"{spec['name']}: {int(spec['counts'].sum())} counts in "
+              f"{spec['channels'].size} channels")
+        if args.no_fit:
+            continue
+
+        if run["window"] is not None and not args.auto:
+            window, source = run["window"], "given"
+        else:
+            window, source = find_edge_window(spec, run["xlim"]), "auto"
+        try:
+            result = fit_cliff(spec, window, fit_slope=not args.no_slope,
+                               alpha_bounds=alpha_bounds)
+        except (RuntimeError, ValueError) as exc:
+            print(f"   fit FAILED in window {window}: {exc}")
+            continue
+
+        rows.append(result_row(spec, result, source, calibration))
+        plot_cliff_fit(spec, result, calibration, show=args.show, plot_dir=plot_dir)
+        p, e = result["params"], result["errors"]
+        print(f"   window {window[0]:g}-{window[1]:g} ({source}): "
+              f"x0 = {p[1]:.3f} ± {e[1]:.3f} ch, sigma = {p[2]:.3f} ± {e[2]:.3f} ch, "
+              f"chi2/ndf = {result['chi2']:.1f}/{result['ndf']}"
+              + (f"  [at bound: {', '.join(result['at_bound'])}]" if result["at_bound"] else ""))
+
+    if rows:
+        csv_path, txt_path = write_results(rows, output_dir, _provenance())
+        print(f"Results: {csv_path}\n         {txt_path}")
+    print(f"Plots:   {plot_dir}\n")
+    return rows
+
+
+def main(argv=None):
+    args = parse_args(argv)
+
+    import matplotlib
+    if not args.show:
+        matplotlib.use("Agg")  # write files only
+    set_plot_style()
+
+    calibration = (args.gain, args.offset) if args.gain is not None else None
+    alpha_bounds = (-np.inf, args.alpha_max if args.alpha_max is not None else np.inf)
+    plot_dir, output_dir = Path(args.plot_dir), Path(args.output_dir)
+
+    # Runs from the command line: results go straight into Plots/ and Outputs/.
+    if args.files:
+        runs = [{"file": f, "window": tuple(args.window) if args.window else None,
+                 "xlim": tuple(args.xlim) if args.xlim else None, "name": None,
+                 "rebin": args.rebin, "nbins": args.nbins,
+                 "hist_range": tuple(args.hist_range) if args.hist_range else None}
+                for f in args.files]
+        return analyse_runs(runs, args, plot_dir, output_dir, calibration, alpha_bounds)
+
+    # Run lists: Data/<experiment>/runs.txt -> Plots/<experiment>/, Outputs/<experiment>/.
+    run_lists = [Path(p) for p in args.runs] if args.runs else find_run_lists()
+    if not run_lists:
+        sys.exit(f"no run lists found in {DATA_DIR}")
+    rows = []
+    for run_list in run_lists:
+        runs = read_run_list(run_list)
+        for run in runs:
+            if args.xlim:
+                run["xlim"] = tuple(args.xlim)
+            if args.rebin > 1:
+                run["rebin"] = args.rebin
+        sub = run_list.resolve().parent.name
+        sub = "" if run_list.resolve().parent == DATA_DIR else sub
+        print(f"=== {run_list}")
+        rows += analyse_runs(runs, args, plot_dir / sub, output_dir / sub,
+                             calibration, alpha_bounds)
+    return rows
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

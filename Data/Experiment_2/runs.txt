@@ -1,0 +1,18 @@
+# Run list for rbs_analysis.py (format: see Experiment_1/runs.txt).
+#
+# Experiment 2: self-supporting Au foil (transmission target), one run (run008)
+# recorded with a 16-bit digitizer, stored in three formats:
+#   run008.txt          histogram text file, 8192 channels
+#   run008_histos.root  ROOT TH1 histograms, one bin per ADC unit (65536 bins)
+#   run008_raw.root     ROOT tree, event by event; the detector is element 4
+#                       of the amplitude array
+# The three spectra are binned differently, so their x axes differ:
+#   text file   channel n = ADC values (n-1)*30000/8192 ... n*30000/8192
+#   TH1         ADC units; rebinned here to 8 ADC units per bin
+#   tree        ADC units; binned here exactly as the text file (8192 bins over
+#               0-30000), so its fit reproduces the text-file fit
+# Fit windows and plot ranges are in the units of each spectrum.
+
+run008.txt                                                   2400 2700    0  3000
+run008_histos.root:event0/mdpp16_scp_amplitude[4]            8700 9900    0 11000   rebin=8
+run008_raw.root:event0/mdpp16_scp/mdpp16_scp_amplitude[4]    8787 9886    0 11000   bins=8192 range=0:30000
