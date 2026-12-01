@@ -47,7 +47,6 @@ python rbs_analysis.py Data/Experiment_1/run_1.txt --window 265 320
 python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
 python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto
 python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
-python rbs_analysis.py --gain 6.4 --offset 30          # also give x0 and σ in keV
 python rbs_analysis.py --help
 ```
 

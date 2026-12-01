@@ -1,5 +1,5 @@
-# rbs_analysis.py, 2026-11-30 18:00
-name,file,fit_low,fit_high,window_source,n_points,slope_fitted,x0_ch,x0_err_ch,sigma_ch,sigma_err_ch,alpha_per_ch,alpha_err_per_ch,scale,scale_err,background,background_err,inflection_ch,inflection_err_ch,chi2,ndf,chi2_per_ndf,error_scale_S,params_at_bound,x0_keV,x0_err_keV,sigma_keV,sigma_err_keV
-run008,Data/Experiment_2/run008.txt,2400,2700,given,301,True,2580.5761,0.37171395,20.294838,0.28437063,-0.00034849316,8.6028207e-05,594.818,5.7723041,1.1313482,0.15132245,2580.4325,0.3516277,250.89063,296,0.84760348,1,,,,,
-run008_histos,Data/Experiment_2/run008_histos.root,8700,9900,given,151,True,9447.9814,1.3021339,75.304031,1.0166727,-8.0094814e-05,1.8556491e-05,1307.7884,11.23826,2.1537284,0.26912258,9447.5272,1.2453742,144.79195,146,0.99172572,1,,,,,
-run008_raw,Data/Experiment_2/run008_raw.root,8787,9886,given,301,True,9448.5207,1.3612572,74.321918,1.0413964,-9.5161865e-05,2.3491436e-05,594.818,5.7723041,1.1313482,0.15132245,9447.9951,1.2876991,250.89063,296,0.84760348,1,,,,,
+# rbs_analysis.py, 2026-12-01 12:17, git 86fdbd3
+name,file,fit_low,fit_high,window_source,n_points,slope_fitted,x0_ch,x0_err_ch,sigma_ch,sigma_err_ch,alpha_per_ch,alpha_err_per_ch,scale,scale_err,background,background_err,inflection_ch,inflection_err_ch,chi2,ndf,chi2_per_ndf,params_at_bound
+run008,Data/Experiment_2/run008.txt,2400,2700,given,301,True,2580.5761,0.37171395,20.294838,0.28437063,-0.00034849316,8.6028207e-05,594.818,5.7723041,1.1313482,0.15132245,2580.4325,0.3516277,250.89063,296,0.84760348,
+run008_histos,Data/Experiment_2/run008_histos.root,8700,9900,given,151,True,9447.9814,1.3021339,75.304031,1.0166727,-8.0094814e-05,1.8556491e-05,1307.7884,11.23826,2.1537284,0.26912258,9447.5272,1.2453742,144.79195,146,0.99172572,
+run008_raw,Data/Experiment_2/run008_raw.root,8787,9886,given,301,True,9448.5207,1.3612572,74.321918,1.0413964,-9.5161865e-05,2.3491436e-05,594.818,5.7723041,1.1313482,0.15132245,9447.9951,1.2876991,250.89063,296,0.84760348,

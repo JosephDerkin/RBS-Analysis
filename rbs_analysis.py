@@ -26,7 +26,6 @@ Usage
     python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
     python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto        # ROOT TH1
     python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
-    python rbs_analysis.py --gain 6.4 --offset 30                  # also in keV
     python rbs_analysis.py --help
 
 Or from python / a notebook:
@@ -478,7 +477,6 @@ def fit_cliff(spectrum, window, fit_slope=True, alpha_bounds=(-np.inf, np.inf)):
         "chi2": chi2,
         "ndf": ndf,
         "reduced_chi2": reduced,
-        "error_scale": max(1.0, math.sqrt(reduced)),   # S = sqrt(chi2/ndf), at least 1
         "inflection": float(x0 + alpha * sigma ** 2),
         "inflection_err": inflection_err,
         "at_bound": at_bound,
@@ -554,7 +552,7 @@ def plot_spectrum(spectrum, xlim=None, log=False, show=False, plot_dir=PLOT_DIR)
     return _save(fig, plot_dir / f"{spectrum['name']}.png", show)
 
 
-def plot_cliff_fit(spectrum, result, calibration=None, show=False, plot_dir=PLOT_DIR):
+def plot_cliff_fit(spectrum, result, show=False, plot_dir=PLOT_DIR):
     """
     Data around the fit window with the fitted curve; fit results in the
     legend. Title and file name: <run> fitted.
@@ -580,10 +578,6 @@ def plot_cliff_fit(spectrum, result, calibration=None, show=False, plot_dir=PLOT
         rf"$x_0$ = {params[1]:.2f} $\pm$ {errors[1]:.2f} ch",
         rf"$\sigma$ = {params[2]:.2f} $\pm$ {errors[2]:.2f} ch",
     ]
-    if calibration is not None:
-        gain, offset = calibration
-        lines.append(rf"$E_0$ = {gain * params[1] + offset:.1f} keV, "
-                     rf"$\sigma$ = {abs(gain) * params[2]:.1f} keV")
 
     _finish_axes(ax, f"{spectrum['name']} fitted")
     legend = ax.legend(loc="upper right", title="\n".join(lines))
@@ -601,12 +595,11 @@ RESULT_COLUMNS = [
     "x0_ch", "x0_err_ch", "sigma_ch", "sigma_err_ch",
     "alpha_per_ch", "alpha_err_per_ch", "scale", "scale_err",
     "background", "background_err", "inflection_ch", "inflection_err_ch",
-    "chi2", "ndf", "chi2_per_ndf", "error_scale_S", "params_at_bound",
-    "x0_keV", "x0_err_keV", "sigma_keV", "sigma_err_keV",
+    "chi2", "ndf", "chi2_per_ndf", "params_at_bound",
 ]
 
 
-def result_row(spectrum, result, window_source, calibration=None):
+def result_row(spectrum, result, window_source):
     """One row of the results table."""
     p, e = result["params"], result["errors"]
     row = {
@@ -619,15 +612,8 @@ def result_row(spectrum, result, window_source, calibration=None):
         "background": p[4], "background_err": e[4],
         "inflection_ch": result["inflection"], "inflection_err_ch": result["inflection_err"],
         "chi2": result["chi2"], "ndf": result["ndf"], "chi2_per_ndf": result["reduced_chi2"],
-        "error_scale_S": result["error_scale"],
         "params_at_bound": ";".join(result["at_bound"]),
     }
-    if calibration is not None:
-        gain, offset = calibration
-        row.update({
-            "x0_keV": gain * p[1] + offset, "x0_err_keV": abs(gain) * e[1],
-            "sigma_keV": abs(gain) * p[2], "sigma_err_keV": abs(gain) * e[2],
-        })
     return row
 
 
@@ -646,9 +632,9 @@ def write_results(rows, output_dir, provenance):
     with open(txt_path, "w") as handle:
         handle.write(f"RBS cliff fits  --  {provenance}\n")
         handle.write("Uncertainties: 1 standard deviation from the fit covariance.\n")
-        handle.write("S = sqrt(chi2/ndf) (at least 1) is the factor to scale them by.\n\n")
+        handle.write("\n")
         header = (f"{'run':<16}{'window':>12}{'x0 (ch)':>20}{'sigma (ch)':>17}"
-                  f"{'alpha (1/ch)':>21}{'chi2/ndf':>14}{'S':>6}")
+                  f"{'alpha (1/ch)':>21}{'chi2':>9}{'ndf':>6}{'chi2/ndf':>10}")
         handle.write(header + "\n" + "-" * len(header) + "\n")
         for r in rows:
             handle.write(
@@ -657,15 +643,10 @@ def write_results(rows, output_dir, provenance):
                 f"{r['x0_ch']:>12.3f} ± {r['x0_err_ch']:<5.3f}"
                 f"{r['sigma_ch']:>9.3f} ± {r['sigma_err_ch']:<5.3f}"
                 f"{r['alpha_per_ch']:>11.5f} ± {r['alpha_err_per_ch']:<7.5f}"
-                f"{r['chi2']:>8.1f}/{r['ndf']:<4}{r['error_scale_S']:>6.2f}"
+                f"{r['chi2']:>9.1f}{r['ndf']:>6}{r['chi2_per_ndf']:>10.2f}"
                 + (f"   at bound: {r['params_at_bound']}" if r["params_at_bound"] else "")
                 + "\n"
             )
-        if rows and "x0_keV" in rows[0]:
-            handle.write("\nIn energy (linear calibration given on the command line):\n")
-            for r in rows:
-                handle.write(f"{r['name'][:15]:<16} E0 = {r['x0_keV']:9.2f} ± {r['x0_err_keV']:.2f} keV"
-                             f"   sigma = {r['sigma_keV']:6.2f} ± {r['sigma_err_keV']:.2f} keV\n")
     return csv_path, txt_path
 
 
@@ -764,8 +745,6 @@ def parse_args(argv=None):
                         help="fix alpha = 0 (flat plateau, 4-parameter fit)")
     parser.add_argument("--alpha-max", type=float, default=None,
                         help="upper bound on alpha (e.g. 0 forbids a rising plateau)")
-    parser.add_argument("--gain", type=float, help="energy calibration gain (keV/channel)")
-    parser.add_argument("--offset", type=float, default=0.0, help="energy calibration offset (keV)")
     parser.add_argument("--root-object", help="TH1 name or tree/branch[index] for ROOT files")
     parser.add_argument("--nbins", type=int, help="number of bins for event-mode ROOT data")
     parser.add_argument("--range", nargs=2, type=float, metavar=("LOW", "HIGH"), dest="hist_range",
@@ -778,7 +757,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def analyse_runs(runs, args, plot_dir, output_dir, calibration, alpha_bounds):
+def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds):
     """Plot and fit a list of runs; write one results table for them."""
     plot_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -803,8 +782,8 @@ def analyse_runs(runs, args, plot_dir, output_dir, calibration, alpha_bounds):
             print(f"   fit FAILED in window {window}: {exc}")
             continue
 
-        rows.append(result_row(spec, result, source, calibration))
-        plot_cliff_fit(spec, result, calibration, show=args.show, plot_dir=plot_dir)
+        rows.append(result_row(spec, result, source))
+        plot_cliff_fit(spec, result, show=args.show, plot_dir=plot_dir)
         p, e = result["params"], result["errors"]
         print(f"   window {window[0]:g}-{window[1]:g} ({source}): "
               f"x0 = {p[1]:.3f} ± {e[1]:.3f} ch, sigma = {p[2]:.3f} ± {e[2]:.3f} ch, "
@@ -826,7 +805,6 @@ def main(argv=None):
         matplotlib.use("Agg")  # write files only
     set_plot_style()
 
-    calibration = (args.gain, args.offset) if args.gain is not None else None
     alpha_bounds = (-np.inf, args.alpha_max if args.alpha_max is not None else np.inf)
     plot_dir, output_dir = Path(args.plot_dir), Path(args.output_dir)
 
@@ -837,7 +815,7 @@ def main(argv=None):
                  "rebin": args.rebin, "nbins": args.nbins,
                  "hist_range": tuple(args.hist_range) if args.hist_range else None}
                 for f in args.files]
-        return analyse_runs(runs, args, plot_dir, output_dir, calibration, alpha_bounds)
+        return analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds)
 
     # Run lists: Data/<experiment>/runs.txt -> Plots/<experiment>/, Outputs/<experiment>/.
     run_lists = [Path(p) for p in args.runs] if args.runs else find_run_lists()
@@ -855,7 +833,7 @@ def main(argv=None):
         sub = "" if run_list.resolve().parent == DATA_DIR else sub
         print(f"=== {run_list}")
         rows += analyse_runs(runs, args, plot_dir / sub, output_dir / sub,
-                             calibration, alpha_bounds)
+                             alpha_bounds)
     return rows
 
 

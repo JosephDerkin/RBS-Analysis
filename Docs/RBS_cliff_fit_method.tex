@@ -147,7 +147,7 @@ The first and second derivatives of Eq.~\eqref{eq:cliff} are
 
 The counts in each channel are given errors $\sqrt{N_i}$, with 1.14 for empty channels. Equation~\eqref{eq:cliff} is fitted by weighted least squares to the channels $x_\mathrm{low}\le x_i\le x_\mathrm{high}$. The window should extend well below the edge, to fix the plateau and its slope, and a few $\sigma$ above it, to fix the background. It should not include other edges or peaks, and for a film or foil it must stay on the flat top of the peak. Windows are given in the run list or on the command line. An automatic option finds the highest-channel strong drop in the spectrum, makes a first fit, and sets the window to $x_0-10\sigma \dots x_0+6\sigma$; it serves as a starting point. The parameters are bounded by $A\ge0$, $\sigma>0$ and $x_\mathrm{low}\le x_0\le x_\mathrm{high}$, and a parameter that ends on a bound is flagged.
 
-The program reports all five parameters with their uncertainties from the covariance matrix, the inflection point, $\chi^2$, the number of degrees of freedom, and the scale factor $S=\sqrt{\chi^2/\mathrm{ndf}}$~\cite{pdg}, by which the uncertainties should be enlarged when $\chi^2/\mathrm{ndf}>1$. If a linear calibration $E=g\,x+b$ is supplied, $x_0$ and $\sigma$ are also given in keV.
+The program reports all five parameters with their uncertainties from the covariance matrix, the inflection point, $\chi^2$, the number of degrees of freedom ndf and the reduced $\chi^2/\mathrm{ndf}$.
 
 The model has known limitations. The Gaussian response does not describe low-energy tailing of the detector response, the linear plateau holds only over a limited window, and overlapping edges (unresolved isotopes, or film and substrate of similar mass) require a sum of cliff functions, which is not yet implemented.
 
@@ -174,7 +174,7 @@ The purpose of the edge fit is to tie channels to energies. For a surface edge t
 E = g\,x_0 + b
 \label{eq:cal}
 \end{equation}
-gives the gain $g$ (keV/channel) and the offset $b$. With two or more well-separated edges both parameters are determined; additional edges test the linearity. The uncertainty of each point is $\delta x_0$ (scaled by $S$ where appropriate), plus the uncertainty of $E_0$, which shifts all points together.
+gives the gain $g$ (keV/channel) and the offset $b$. With two or more well-separated edges both parameters are determined; additional edges test the linearity. The uncertainty of each point is $\delta x_0$, plus the uncertainty of $E_0$, which shifts all points together.
 
 Points must be surface edges. The front edge of a film or foil qualifies. The edge of a substrate under a film does not, since it is shifted by the energy lost in the film (Section~\ref{sec:spectra}). Natural elements with several isotopes give overlapping edges. For natural copper the $^{63}$Cu and $^{65}$Cu edges lie close together, and the fitted edge lies between them. In that case the abundance-weighted $K$ is a reasonable first approximation, but a fit with one cliff per isotope is more accurate.
 
@@ -260,7 +260,6 @@ Input & Window & $x_0$ & $\sigma$ & $\chi^2/\mathrm{ndf}$ \\
 \bibitem{chu} W.-K. Chu, J. W. Mayer and M.-A. Nicolet, \emph{Backscattering Spectrometry} (Academic Press, New York, 1978).
 \bibitem{simnra} M. Mayer, \emph{SIMNRA User's Guide}, Max-Planck-Institut f\"ur Plasmaphysik, Garching.
 \bibitem{sargood} D. G. Sargood, \emph{Charged particle reaction cross sections and nucleosynthesis}, Phys. Rep. \textbf{93}, 61 (1982).
-\bibitem{pdg} Particle Data Group, \emph{Review of Particle Physics}, Introduction and Statistics sections.
 \end{thebibliography}
 
 \end{document}
