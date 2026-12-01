@@ -24,7 +24,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, which will follow the method of Sargood for a target layer on a thick (stopping) backing. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on two example data sets: four calibration targets (Ta, Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.415~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
+\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, which will follow the method of Sargood for a target layer on a thick (stopping) backing. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on two example data sets: three calibration standards (Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.406~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
 \end{abstract}
 
 \section{Introduction}
@@ -68,7 +68,7 @@ A film of thickness $t$ on a thick substrate produces a peak, not a plateau. Its
 \end{equation}
 where $Nt$ is the areal density of the film, $\varepsilon$ the stopping cross section of the film material, and $\theta_1$, $\theta_2$ the angles between the target normal and the incoming and outgoing beams. The substrate contributes a continuum whose edge no longer sits at $K_\mathrm{s}E_0$. Particles reach the substrate with energy reduced by the film, and lose more on the way out, so the substrate edge is shifted down by an amount set by the film thickness. What the spectrum looks like depends on the relative masses of film and substrate.
 
-\paragraph{Heavy film on a light substrate} (Fig.~\ref{fig:targets}b). $K_\mathrm{f}>K_\mathrm{s}$, and if the film is thin enough the film peak lies entirely above the substrate edge. The film peak is then isolated, on a nearly zero background. Both its edges are clean, and its front edge can be fitted exactly as a thick-target edge, with a short plateau. This is the best case for an energy calibration with thin films. Examples 2 and 3 of Section~\ref{sec:examples} (Au and Cu on a light substrate) are of this type.
+\paragraph{Heavy film on a light substrate} (Fig.~\ref{fig:targets}b). $K_\mathrm{f}>K_\mathrm{s}$, and if the film is thin enough the film peak lies entirely above the substrate edge. The film peak is then isolated, on a nearly zero background. Both its edges are clean, and its front edge can be fitted exactly as a thick-target edge, with a short plateau. This is the best case for an energy calibration with thin films. Runs 1 and 2 of Experiment~1 (Section~\ref{sec:examples}, Au and Cu on a light substrate) are of this type.
 
 \paragraph{Light film on a heavy substrate} (Fig.~\ref{fig:targets}c). $K_\mathrm{f}<K_\mathrm{s}$: the film peak sits on top of the large substrate continuum, with a small signal on a large background. Its edge can still be fitted if the background is treated as the sloped plateau of the substrate, but the precision is poorer. The substrate edge, on the other hand, is clean and is shifted down by the energy lost in the film. This shift is a sensitive measure of the film thickness, even when the film itself is barely visible.
 
@@ -76,11 +76,11 @@ where $Nt$ is the areal density of the film, $\varepsilon$ the stopping cross se
 
 \subsection{Self-supporting (transmission) targets}
 
-A self-supporting foil has no substrate. Most of the beam passes through the foil, and the spectrum consists of the foil peak alone (Fig.~\ref{fig:targets}d), between $KE_0$ and $KE_0-\Delta E$, with $\Delta E$ given by Eq.~\eqref{eq:dE}. The front edge is a surface edge and is fitted like any other. The rear edge measures the foil thickness without any substrate signal underneath. In practice a weak, nearly flat continuum is often seen below the peak, from low-energy tailing of the detector response and from particles scattered by the target frame or collimators. Example~4 (C) and Experiment~2 (Au) of Section~\ref{sec:examples} are transmission targets.
+A self-supporting foil has no substrate. Most of the beam passes through the foil, and the spectrum consists of the foil peak alone (Fig.~\ref{fig:targets}d), between $KE_0$ and $KE_0-\Delta E$, with $\Delta E$ given by Eq.~\eqref{eq:dE}. The front edge is a surface edge and is fitted like any other. The rear edge measures the foil thickness without any substrate signal underneath. In practice a weak, nearly flat continuum is often seen below the peak, from low-energy tailing of the detector response and from particles scattered by the target frame or collimators. Run~3 of Experiment~1 (C) and Experiment~2 (Au) of Section~\ref{sec:examples} are transmission targets.
 
 \subsection{Towards thickness measurements}
 
-Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. For a target of practical thickness the surface-energy approximation of Eq.~\eqref{eq:dE} is not sufficient: the stopping power changes as the beam slows down in the layer, on the way in and on the way out, and the energy loss has to be integrated through the layer with tabulated stopping powers, for example from SRIM~\cite{srim}. This procedure, following Sargood~\cite{sargood} for a target layer on a thick backing, is the next addition to the program. The calibrated edge positions determined here are its starting point.
+Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. For a target of practical thickness the surface-energy approximation of Eq.~\eqref{eq:dE} is not sufficient: the stopping power changes as the beam slows down in the layer, on the way in and on the way out, and the energy loss has to be integrated through the layer with tabulated stopping powers, for example from SRIM~\cite{srim}. This procedure, following Section~6.2.2 of Sargood~\cite{sargood} for a target layer on a thick backing, is the next addition to the program, together with an example data set. The calibrated edge positions determined here are its starting point.
 
 \section{Fit Function}
 \label{sec:function}
@@ -189,22 +189,28 @@ The masses entering $K$ are taken from a mass library, the text file \code{mass\
 \end{itemize}
 New targets are added by a line in the library, or a run is given its mass directly with \code{mass=}.
 
+\subsection{Calibration standards}
+
+Equation~\eqref{eq:cal} assumes that every fitted edge lies exactly at $KE_0$, which holds only for a clean surface. Any layer on top of the scattering element, a few nanometres of oxide, adsorbed hydrocarbons, or carbon deposited by earlier beam exposure, lowers the edge by the energy the particles lose in that layer, Eq.~\eqref{eq:dE}, and the edge then no longer measures $KE_0$. Calibration standards are therefore films or foils prepared for the purpose, such as freshly evaporated Au and Cu films and thin C foils, whose surfaces are known to be clean.
+
+A thick backing of the kind used for reaction targets is not a calibration standard, even when it is a single heavy element. Its surface has been handled, exposed to air and often to beam, and its edge is shifted down by an unknown amount. More fundamentally, in a thickness measurement the backing edge is the quantity being measured: the thickness of a layer on the backing follows from the shift of the backing edge relative to its clean-surface energy (Section~\ref{sec:spectra}). A backing edge used in the calibration would absorb part of that shift into the energy scale. Such a run is fitted like any other, but is either left without a target or marked \code{calibrate=no} in the run list; in the latter case its residual from the calibration line is reported and plotted as a cross-check, which directly measures the shift of its edge.
+
 \subsection{Fit}
 
 The edge energies $KE_0$ are exact for given $E_0$ and $\theta$, and the uncertainties are those of the edge positions. The fit is therefore made as $x_0=a\,E+c$, weighted by $1/\delta x_0^2$, and inverted to $g=1/a$ and $b=-c/a$, with the covariance matrix propagated. The program reports $g$, $b$, their correlation, $\chi^2$ and ndf, the residual of each edge in keV, and the resolution of each run in keV, $g\sigma$ and the FWHM $2.355\,g\sigma$. The uncertainty of $E_0$ is not included; it shifts all edge energies together and changes $g$ and $b$ but not the quality of the fit.
 
 When the program runs in a terminal and an experiment has no \code{setup.txt}, it asks for the beam, the beam energy and the scattering angle, and for every run without a target it prints the mass library and asks for an id. The answers are saved, so they are asked only once. If information is missing, or fewer than two different target edges were fitted, the edge fits are still made and the calibration is skipped with a message naming what is missing. A calibration may only combine spectra with the same channel axis, that is, the same electronics and binning.
 
-The calibrated spectrum is the input to the thickness determination of Section~\ref{sec:spectra}. The targets of Experiment~1 (Ta, Au, Cu and C) were chosen for this purpose: their edges span most of the spectrum, from the light C edge near channel 80 to the heavy Ta and Au edges near channel 310, which fixes both the gain and the offset (Section~\ref{sec:examples}).
+The calibrated spectrum is the input to the thickness determination of Section~\ref{sec:spectra}. The standards of Experiment~1 (Au, Cu and C) span most of the spectrum, from the light C edge near channel 80 to the heavy Au edge near channel 310, which fixes both the gain and the offset (Section~\ref{sec:examples}).
 
 \section{Example Spectra}
 \label{sec:examples}
 
 Two example data sets are included with the program, in \code{Data/Experiment\_1/} and \code{Data/Experiment\_2/}.
 
-\subsection{Experiment 1: calibration targets}
+\subsection{Experiment 1: calibration standards}
 
-Four spectra were measured with a 2.2~MeV $^4$He beam and a silicon detector at $168^\circ$, recorded in 1024 channels: a thick Ta target (run\_1, stopping target), Au and natural Cu films on a light substrate (run\_2 and run\_3), and a self-supporting natural C foil (run\_4, transmission target). In run\_2 and run\_3 the film peaks lie well above the substrate edges (near channels 170 and 140), as expected for heavy films on a light substrate. Run\_3 also shows a small peak just above the Cu edge from the substrate, which must be kept out of the fit window. Table~\ref{tab:exp1} lists the fits, and Fig.~\ref{fig:run1} shows run\_1 as drawn by the program.
+Three calibration standards were measured with a 2.2~MeV $^4$He beam and a silicon detector at $168^\circ$, recorded in 1024 channels: Au and natural Cu films on a light substrate (run\_1 and run\_2) and a self-supporting natural C foil (run\_3, transmission target). In run\_1 and run\_2 the film peaks lie well above the substrate edges (near channels 170 and 140), as expected for heavy films on a light substrate. Run\_2 also shows a small peak just above the Cu edge from the substrate, which must be kept out of the fit window. Table~\ref{tab:exp1} lists the fits, and Fig.~\ref{fig:run1} shows run\_1 as drawn by the program.
 
 \begin{table}[H]
 \centering\small
@@ -214,29 +220,28 @@ Four spectra were measured with a 2.2~MeV $^4$He beam and a silicon detector at 
 \toprule
 Run & Target & Window (channel) & $x_0$ (channel) & $\sigma$ (channel) & $\chi^2/\mathrm{ndf}$ \\
 \midrule
-run\_1 & thick Ta          & 265--320 & $309.228\pm0.041$ & $1.137\pm0.037$ & 70.3/51 \\
-run\_2 & Au film           & 298--319 & $311.837\pm0.040$ & $0.988\pm0.030$ & 29.1/17 \\
-run\_3 & natural Cu film   & 240--269 & $262.503\pm0.044$ & $1.526\pm0.036$ & 23.4/25 \\
-run\_4 & natural C foil    & 59--95   & $82.005\pm0.152$  & $1.193\pm0.174$ & 39.1/32 \\
+run\_1 & Au film           & 298--319 & $311.837\pm0.040$ & $0.988\pm0.030$ & 29.1/17 \\
+run\_2 & natural Cu film   & 240--269 & $262.503\pm0.044$ & $1.526\pm0.036$ & 23.4/25 \\
+run\_3 & natural C foil    & 59--95   & $82.005\pm0.152$  & $1.193\pm0.174$ & 39.1/32 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The edges are located to 0.04~channel for the heavy targets and to 0.15~channel for carbon, whose edge is weaker and sits on a sloping yield. The resolutions of 1.0--1.5 channels are typical of a silicon surface-barrier detector with MeV $\alpha$ particles. The larger width of the Cu edge reflects the two unresolved isotopes, whose edges are not resolved and are fitted here as one.
+The edges are located to 0.04~channel for the Au and Cu films and to 0.15~channel for carbon, whose edge is weaker and sits on a sloping yield. The resolutions of 1.0--1.5 channels are typical of a silicon surface-barrier detector with MeV $\alpha$ particles. The larger width of the Cu edge reflects the two unresolved isotopes, whose edges are not resolved and are fitted here as one.
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.49\linewidth]{fig_run_1.png}\hfill
 \includegraphics[width=0.49\linewidth]{fig_run_1_fitted.png}
-\caption{Run\_1 (thick Ta). Left: the spectrum as recorded. Right: the edge region with the fit of Eq.~\eqref{eq:cliff}; the fit results are given in the legend.}
+\caption{Run\_1 (Au film on a light substrate). Left: the spectrum as recorded. Right: the edge region with the fit of Eq.~\eqref{eq:cliff}; the fit results are given in the legend.}
 \label{fig:run1}
 \end{figure}
 
-The four edges give the energy calibration of Fig.~\ref{fig:cal} and Table~\ref{tab:cal}, with $E_0=2.2$~MeV and $\theta=168^\circ$:
+The three edges give the energy calibration of Fig.~\ref{fig:cal} and Table~\ref{tab:cal}, with $E_0=2.2$~MeV and $\theta=168^\circ$:
 \begin{equation*}
-g = 6.4147\pm0.0038~\text{keV/channel},\qquad b = 30.7\pm1.1~\text{keV},
+g = 6.4059\pm0.0041~\text{keV/channel},\qquad b = 32.5\pm1.2~\text{keV},
 \end{equation*}
-with a correlation of $-0.99$ between $g$ and $b$. The line describes all four edges to within 1.4~keV over 1.5~MeV, but $\chi^2=43.3$ for 2 degrees of freedom shows that the residuals exceed the statistical uncertainties of the edge positions (0.3~keV for the heavy targets). The largest deviations are between Ta and Au, whose edges are 14.4~keV apart in $KE_0$ but $2.61$ channels (16.7~keV) apart in the spectra. A thin surface layer on the thick Ta target, such as an oxide, would lower its edge by the energy lost in that layer, and a small nonlinearity of the electronics would act similarly; effects of this size, about 1~keV, set the systematic limit of the calibration rather than the counting statistics. With the calibration, the resolutions of Table~\ref{tab:exp1} correspond to $\sigma=6$--$10$~keV (FWHM 15--23~keV).
+with a correlation of $-0.99$ between $g$ and $b$, and $\chi^2=0.3$ for 1 degree of freedom: the three standards lie on a straight line within their statistical uncertainties, with residuals below 0.3~keV. With the calibration, the resolutions of Table~\ref{tab:exp1} correspond to $\sigma=6$--$10$~keV (FWHM 15--23~keV).
 
 \begin{table}[H]
 \centering\small
@@ -246,10 +251,9 @@ with a correlation of $-0.99$ between $g$ and $b$. The line describes all four e
 \toprule
 Run & Target & $m_2$ (u) & $K$ & $KE_0$ (keV) & Residual (keV) & $g\sigma$ (keV) \\
 \midrule
-run\_1 & Ta (library id 2)      & 180.9480 & 0.91619 & 2015.62 & $+1.34\pm0.26$ & $7.29\pm0.24$ \\
-run\_2 & Au (id 1)              & 196.9666 & 0.92274 & 2030.03 & $-0.99\pm0.26$ & $6.34\pm0.20$ \\
-run\_3 & natural Cu (id 3)      & 63.5460  & 0.77917 & 1714.17 & $-0.39\pm0.28$ & $9.79\pm0.23$ \\
-run\_4 & natural C (id 4)       & 12.0000  & 0.25343 & 557.54  & $+0.83\pm0.97$ & $7.65\pm1.12$ \\
+run\_1 & Au (library id 1)      & 196.9666 & 0.92274 & 2030.03 & $-0.07\pm0.26$ & $6.33\pm0.19$ \\
+run\_2 & natural Cu (id 3)      & 63.5460  & 0.77917 & 1714.17 & $+0.10\pm0.28$ & $9.78\pm0.23$ \\
+run\_3 & natural C (id 4)       & 12.0000  & 0.25343 & 557.54  & $-0.26\pm0.97$ & $7.64\pm1.12$ \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -274,7 +278,7 @@ Figure~\ref{fig:au} compares the run008 spectrum with the Au film on a substrate
 \begin{figure}[H]
 \centering
 \includegraphics[width=\linewidth]{fig_au_comparison.png}
-\caption{Au film on a light substrate (Experiment~1, run\_2) and self-supporting Au foil (Experiment~2, run008, shown with 8 channels per bin), logarithmic scale. The two experiments use different beams and electronics, so their channel scales are unrelated.}
+\caption{Au film on a light substrate (Experiment~1, run\_1) and self-supporting Au foil (Experiment~2, run008, shown with 8 channels per bin), logarithmic scale. The two experiments use different beams and electronics, so their channel scales are unrelated.}
 \label{fig:au}
 \end{figure}
 
@@ -308,7 +312,7 @@ Input & Window & $x_0$ & $\sigma$ & $\chi^2/\mathrm{ndf}$ \\
 \bibitem{ame2020} M. Wang, W. J. Huang, F. G. Kondev, G. Audi and S. Naimi, \emph{The AME 2020 atomic mass evaluation (II)}, Chin. Phys. C \textbf{45}, 030003 (2021).
 \bibitem{iupac} IUPAC Commission on Isotopic Abundances and Atomic Weights, \emph{Isotopic compositions of the elements}, ciaaw.org.
 \bibitem{srim} J. F. Ziegler, M. D. Ziegler and J. P. Biersack, \emph{SRIM -- The stopping and range of ions in matter (2010)}, Nucl. Instrum. Methods B \textbf{268}, 1818 (2010).
-\bibitem{sargood} D. G. Sargood, \emph{Charged particle reaction cross sections and nucleosynthesis}, Phys. Rep. \textbf{93}, 61 (1982).
+\bibitem{sargood} D. G. Sargood, \emph{Charged particle reaction cross sections and nucleosynthesis}, Phys. Rep. \textbf{93}, 61 (1982), \href{https://doi.org/10.1016/0370-1573(82)90079-5}{doi:10.1016/0370-1573(82)90079-5}.
 \end{thebibliography}
 
 \end{document}

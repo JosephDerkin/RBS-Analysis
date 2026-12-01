@@ -112,12 +112,12 @@ print("wrote", HERE / "fig_target_types.png")
 
 
 # ---------------------------------------------------------------------------
-# Au film on a substrate (Experiment 1, run_2) vs. self-supporting Au foil
+# Au film on a substrate (Experiment 1, run_1) vs. self-supporting Au foil
 # (Experiment 2, run008), log scale (fig_au_comparison.png).
 # ---------------------------------------------------------------------------
 data = HERE.parent / "Data"
 panels = [
-    (data / "Experiment_1" / "run_2.txt", (0, 350), 1, "Au film on a substrate (run_2)"),
+    (data / "Experiment_1" / "run_1.txt", (0, 350), 1, "Au film on a substrate (run_1)"),
     (data / "Experiment_2" / "run008.txt", (0, 3000), 8, "Self-supporting Au foil (run008, 8 channels per bin)"),
 ]
 fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))

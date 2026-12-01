@@ -12,15 +12,16 @@
 #            bins=N range=LOW:HIGH  (binning of event-by-event ROOT data)
 #            target=ID (target edge from ../../mass_library.txt, for the
 #                       energy calibration) or mass=M2 (target mass in u)
+#            calibrate=no (fit the edge and show it in the calibration plot
+#                       as a cross-check, but leave it out of the line fit)
 #
 # Beam, beam energy and scattering angle: setup.txt in this folder.
 # Experiment 1: 2.2 MeV 4He, silicon detector at 168 degrees, 1024 channels.
-#   run_1  thick Ta                       (stopping target)
-#   run_2  Au film on a light substrate   (film peak well above the substrate edge)
-#   run_3  natural Cu film on a light substrate
-#   run_4  self-supporting natural C foil (transmission target)
+# Energy-calibration standards, each with a clean surface edge:
+#   run_1  Au film on a light substrate   (film peak well above the substrate edge)
+#   run_2  natural Cu film on a light substrate
+#   run_3  self-supporting natural C foil (transmission target)
 
-run_1.txt   265  320   0  350   target=2
-run_2.txt   298  319   0  350   target=1
-run_3.txt   240  269   0  350   target=3
-run_4.txt    59   95   0  350   target=4
+run_1.txt   298  319   0  350   target=1
+run_2.txt   240  269   0  350   target=3
+run_3.txt    59   95   0  350   target=4

@@ -6,7 +6,9 @@ edges of known targets into an energy calibration of the detector.
 
 The edge fit and the calibration work for any target type. The tool is aimed at the targets used
 in nuclear-reaction measurements, a target layer on a thick (stopping) backing, whose thickness
-will be determined following Sargood (next feature, see the write-up).
+will be determined following Sargood (next feature, see the write-up): D. G. Sargood,
+*Charged particle reaction cross sections and nucleosynthesis*, Phys. Rep. **93**, 61 (1982),
+Section 6.2.2, [doi:10.1016/0370-1573(82)90079-5](https://doi.org/10.1016/0370-1573(82)90079-5).
 
 | path | what |
 |---|---|
@@ -51,7 +53,7 @@ fork; suggestions back are welcome as pull requests or issues.
 
   `auto` in place of the fit window lets the program choose it. Options: `name=...`, `rebin=N`,
   `bins=N`, `range=LOW:HIGH`, and for the calibration `target=ID` (from `mass_library.txt`) or
-  `mass=M2` (target mass in u). Windows and plot ranges are in the x units of each spectrum
+  `mass=M2` (target mass in u), and `calibrate=no` for a cross-check run. Windows and plot ranges are in the x units of each spectrum
   (channels of a text file, bin centres of a TH1, recorded values of event data).
 * **Beam setup** `Data/<experiment>/setup.txt`: beam (default `4He`), beam energy in MeV and
   scattering angle in degrees. Leave a value empty if it is not known.
@@ -80,12 +82,19 @@ line, give it a new id and its mass, and use `target=<id>` in `runs.txt`.
 
 Use only runs with the same x axis (same electronics and binning) in one calibration.
 
+**Calibration standards** must have a clean surface, so that the edge lies exactly at K·E0:
+evaporated films (Au, Cu) or thin foils (C). Do not calibrate with a thick backing such as a Ta
+reaction-target backing: surface oxide and carbon build-up lower its edge, and in a thickness
+measurement the backing edge is the quantity being measured. Leave such a run without a target, or
+mark it `calibrate=no`: it is then fitted and shown in the calibration plot as a cross-check (its
+residual is the shift of its edge), but not used in the line fit.
+
 ## Usage
 
 ```bash
 python rbs_analysis.py                    # every Data/<experiment>/runs.txt
 python rbs_analysis.py --runs Data/Experiment_2/runs.txt
-python rbs_analysis.py Data/Experiment_1/run_1.txt --window 265 320
+python rbs_analysis.py Data/Experiment_1/run_1.txt --window 298 319
 python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
 python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto
 python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
@@ -101,15 +110,16 @@ interactive windows. Plot sizes: `FONT_SIZE`, `LABEL_SIZE`, `FIGSIZE`, `DATA_STY
 ```python
 import rbs_analysis as rbs
 spec = rbs.load_spectrum("Data/Experiment_1/run_1.txt")
-result = rbs.fit_cliff(spec, window=(265, 320))
+result = rbs.fit_cliff(spec, window=(298, 319))
 rbs.plot_cliff_fit(spec, result)
 ```
 
 ## Example data
 
-* **Experiment_1**: 2.2 MeV ⁴He, detector at 168°, 1024 channels. run_1 thick Ta (stopping
-  target), run_2 Au film and run_3 natural Cu film on a light substrate, run_4 self-supporting
-  natural C foil (transmission target). Energy calibration: gain 6.415 keV/ch, offset 30.7 keV.
+* **Experiment_1**: energy-calibration standards, 2.2 MeV ⁴He, detector at 168°, 1024 channels.
+  run_1 Au film and run_2 natural Cu film on a light substrate, run_3 self-supporting natural C
+  foil (transmission target). Energy calibration: gain 6.406 keV/ch, offset 32.5 keV,
+  χ² = 0.3 for 1 degree of freedom.
 * **Experiment_2**: self-supporting Au foil (run008) from a 16-bit digitizer, in three formats:
   `run008.txt` (8192 channels), `run008_histos.root` (TH1, one bin per ADC unit) and
   `run008_raw.root` (event-by-event tree). With the binning in `runs.txt` the text file and the

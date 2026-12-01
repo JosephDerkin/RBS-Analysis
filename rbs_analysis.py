@@ -29,7 +29,7 @@ Docs/RBS_cliff_fit_method.pdf.
 Usage
 -----
     python rbs_analysis.py                     # every Data/<experiment>/runs.txt
-    python rbs_analysis.py Data/Experiment_1/run_1.txt --window 265 320
+    python rbs_analysis.py Data/Experiment_1/run_1.txt --window 298 319
     python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
     python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto        # ROOT TH1
     python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
@@ -38,7 +38,7 @@ Usage
 Or from python / a notebook:
     import rbs_analysis as rbs
     spec = rbs.load_spectrum("Data/Experiment_1/run_1.txt")
-    result = rbs.fit_cliff(spec, window=(265, 320))
+    result = rbs.fit_cliff(spec, window=(298, 319))
     rbs.plot_cliff_fit(spec, result)
 """
 
@@ -955,13 +955,16 @@ def energy_calibration(rows, setup, setup_path, library, title, plot_dir, output
             missing.append(f"beam {' and '.join(empty)} not given in {_relative(setup_path)}")
     no_target = [r["name"] for r in rows if r.get("target_info") is None]
     with_target = [r for r in rows if r.get("target_info") is not None]
+    checks = [r for r in with_target if not r.get("calibrate", True)]
+    with_target = [r for r in with_target if r.get("calibrate", True)]
     energies = set()
     if setup is not None and not missing:
         m1 = beam_mass(setup["beam"], library)
-        for r in with_target:
+        for r in with_target + checks:
             r["kinematic_factor"] = kinematic_factor(m1, r["target_info"]["mass"], setup["angle"])
             r["edge_energy"] = r["kinematic_factor"] * setup["energy"] * 1000.0
-            energies.add(round(r["edge_energy"], 6))
+            if r.get("calibrate", True):
+                energies.add(round(r["edge_energy"], 6))
     if no_target:
         print(f"   no target for {', '.join(no_target)}: add target=<id> "
               f"({MASS_LIBRARY.name}) or mass=<u> in runs.txt, or use --ask")
@@ -975,24 +978,36 @@ def energy_calibration(rows, setup, setup_path, library, title, plot_dir, output
         print("   -> skipped\n")
         return None
 
-    points = [{"name": r["name"], "target": r["target_info"]["label"],
-               "m2": r["target_info"]["mass"], "K": r["kinematic_factor"],
-               "energy": r["edge_energy"], "x0": r["x0_ch"], "x0_err": r["x0_err_ch"],
-               "sigma": r["sigma_ch"], "sigma_err": r["sigma_err_ch"]} for r in with_target]
-    cal = fit_energy_calibration(points)
+    def point(r):
+        return {"name": r["name"], "target": r["target_info"]["label"],
+                "m2": r["target_info"]["mass"], "K": r["kinematic_factor"],
+                "energy": r["edge_energy"], "x0": r["x0_ch"], "x0_err": r["x0_err_ch"],
+                "sigma": r["sigma_ch"], "sigma_err": r["sigma_err_ch"],
+                "in_fit": r.get("calibrate", True)}
+    cal = fit_energy_calibration([point(r) for r in with_target])
+    for c in map(point, checks):           # cross-checks: compared with the line, not fitted
+        c["energy_fit"] = cal["gain"] * c["x0"] + cal["offset"]
+        c["residual"] = c["energy"] - c["energy_fit"]
+        c["residual_err"] = abs(cal["gain"]) * c["x0_err"]
+        cal["points"].append(c)
     cal["setup"] = dict(setup, m1=beam_mass(setup["beam"], library))
     if no_target:
         print("   (runs without a target are not used)")
+    for c in cal["points"]:
+        if not c["in_fit"]:
+            print(f"   cross-check {c['name']} ({c['target']}, calibrate=no): "
+                  f"residual {c['residual']:+.2f} ± {c['residual_err']:.2f} keV")
     print(f"   gain = {cal['gain']:.4f} ± {cal['gain_err']:.4f} keV/ch, "
           f"offset = {cal['offset']:.2f} ± {cal['offset_err']:.2f} keV, "
-          f"chi2/ndf = {cal['chi2']:.1f}/{cal['ndf']} ({len(points)} edges)")
+          f"chi2/ndf = {cal['chi2']:.1f}/{cal['ndf']} "
+          f"({sum(p['in_fit'] for p in cal['points'])} edges)")
     txt_path, csv_path = write_energy_calibration(cal, output_dir, _provenance())
     plot_path = plot_energy_calibration(cal, title, plot_dir, show)
     print(f"   {_relative(txt_path)}, {_relative(csv_path)}\n   {_relative(plot_path)}\n")
     return cal
 
 
-CALIBRATION_COLUMNS = ["name", "target", "m2_u", "K", "edge_energy_keV", "x0_ch", "x0_err_ch",
+CALIBRATION_COLUMNS = ["name", "target", "in_fit", "m2_u", "K", "edge_energy_keV", "x0_ch", "x0_err_ch",
                        "energy_fit_keV", "residual_keV", "residual_err_keV",
                        "sigma_ch", "sigma_err_ch", "sigma_keV", "sigma_err_keV", "fwhm_keV"]
 
@@ -1000,7 +1015,8 @@ CALIBRATION_COLUMNS = ["name", "target", "m2_u", "K", "edge_energy_keV", "x0_ch"
 def _calibration_rows(cal):
     g = cal["gain"]
     for p in cal["points"]:
-        yield {"name": p["name"], "target": p["target"], "m2_u": p["m2"], "K": p["K"],
+        yield {"name": p["name"], "target": p["target"],
+               "in_fit": "yes" if p["in_fit"] else "no", "m2_u": p["m2"], "K": p["K"],
                "edge_energy_keV": p["energy"], "x0_ch": p["x0"], "x0_err_ch": p["x0_err"],
                "energy_fit_keV": p["energy_fit"], "residual_keV": p["residual"],
                "residual_err_keV": p["residual_err"],
@@ -1047,7 +1063,8 @@ def write_energy_calibration(cal, output_dir, provenance):
                          f"{r['x0_ch']:>10.3f} ± {r['x0_err_ch']:<5.3f}"
                          f"{r['residual_keV']:>9.2f} ± {r['residual_err_keV']:<6.2f}"
                          f"{r['sigma_keV']:>8.2f} ± {r['sigma_err_keV']:<5.2f}"
-                         f"{r['fwhm_keV']:>10.2f}\n")
+                         f"{r['fwhm_keV']:>10.2f}"
+                         + ("   cross-check, not in the fit" if r["in_fit"] == "no" else "") + "\n")
     return txt_path, csv_path
 
 
@@ -1057,17 +1074,24 @@ def plot_energy_calibration(cal, title, plot_dir=PLOT_DIR, show=False):
 
     pts = cal["points"]
     x = np.array([p["x0"] for p in pts])
-    energy = np.array([p["energy"] for p in pts])
-    res = np.array([p["residual"] for p in pts])
-    res_err = np.array([p["residual_err"] for p in pts])
+    used = np.array([p["in_fit"] for p in pts])
     span = max(x.max() - x.min(), 1.0)
     line_x = np.linspace(x.min() - 0.08 * span, x.max() + 0.08 * span, 200)
 
     fig, (ax, ax_res) = plt.subplots(2, 1, sharex=True, figsize=(FIGSIZE[0], FIGSIZE[1] * 1.15),
                                      gridspec_kw={"height_ratios": [3, 1], "hspace": 0.05})
     ax.plot(line_x, cal["gain"] * line_x + cal["offset"], color="red", linewidth=2, label="Fit")
-    ax.errorbar(x, energy, xerr=[p["x0_err"] for p in pts], fmt="o", color="black",
-                markersize=5, capsize=2, label="Edges")
+    styles = [(used, dict(color="black", label="Edges")),
+              (~used, dict(color="#0072B2", markerfacecolor="white",
+                           label="Cross-check (not in fit)"))]
+    for mask, style in styles:
+        if mask.any():
+            sel = [p for p, m in zip(pts, mask) if m]
+            ax.errorbar([p["x0"] for p in sel], [p["energy"] for p in sel],
+                        xerr=[p["x0_err"] for p in sel], fmt="o", markersize=5, capsize=2, **style)
+            ax_res.errorbar([p["x0"] for p in sel], [p["residual"] for p in sel],
+                            yerr=[p["residual_err"] for p in sel], fmt="o", markersize=5,
+                            capsize=2, **{k: v for k, v in style.items() if k != "label"})
     for p in pts:
         # A point with a close neighbour on its right gets its label on the left.
         crowded = any(0 < q["x0"] - p["x0"] < 0.05 * span for q in pts)
@@ -1083,7 +1107,6 @@ def plot_energy_calibration(cal, title, plot_dir=PLOT_DIR, show=False):
     ax.grid(True)
 
     ax_res.axhline(0.0, color="red", linewidth=1.5)
-    ax_res.errorbar(x, res, yerr=res_err, fmt="o", color="black", markersize=5, capsize=2)
     ax_res.set_xlabel(r"Edge position $x_0$ (channel)")
     ax_res.set_ylabel("Data $-$ fit (keV)")
     ax_res.grid(True)
@@ -1093,7 +1116,7 @@ def plot_energy_calibration(cal, title, plot_dir=PLOT_DIR, show=False):
 # =============================================================================
 # 8. Run list and command line
 # =============================================================================
-RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass")
+RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass", "calibrate")
 
 
 def read_run_list(path):
@@ -1103,7 +1126,8 @@ def read_run_list(path):
     "auto" in place of fit_low fit_high gives an automatic window. Options
     are key=value words: name=..., rebin=N, for event-mode ROOT data
     bins=N and range=LOW:HIGH, and for the energy calibration target=<id>
-    (mass_library.txt) or mass=<m2 in u>.
+    (mass_library.txt) or mass=<m2 in u>, and calibrate=no for a run that is
+    shown as a cross-check but left out of the calibration fit.
     """
     path = Path(path)
     runs = []
@@ -1129,10 +1153,14 @@ def read_run_list(path):
                               if "range" in options else None)
                 if "mass" in options:
                     float(options["mass"])
+                calibrate = options.get("calibrate", "yes").lower()
+                if calibrate not in ("yes", "no"):
+                    raise ValueError("calibrate= must be yes or no")
                 runs.append({
                     "file": path.parent / fields[0], "label": options.get("name", fields[0]),
                     "run_list": path, "line": number,
                     "target": options.get("target"), "mass": options.get("mass"),
+                    "calibrate": calibrate == "yes",
                     "window": window, "xlim": xlim,
                     "name": options.get("name"),
                     "rebin": int(options.get("rebin", 1)),
@@ -1217,6 +1245,7 @@ def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds, library=None):
         row = result_row(spec, result, source)
         row["target_info"] = run_target(run, library) if library else None
         row["target"] = row["target_info"]["label"] if row["target_info"] else ""
+        row["calibrate"] = run.get("calibrate", True)
         rows.append(row)
         plot_cliff_fit(spec, result, show=args.show, plot_dir=plot_dir)
         p, e = result["params"], result["errors"]
