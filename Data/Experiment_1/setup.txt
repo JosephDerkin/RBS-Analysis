@@ -1,0 +1,6 @@
+# Beam and detector for the runs in this folder (energy calibration).
+# Written by rbs_analysis.py; edit it here, or run with --ask. Leave a value
+# empty if it is not known: the calibration is then skipped.
+beam   = 4He       # name from mass_library.txt [beams], or m1 in u
+energy = 2.2       # beam energy E0 in MeV
+angle  = 168       # scattering angle in degrees

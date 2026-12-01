@@ -18,13 +18,13 @@
 
 \title{Fitting RBS Spectra}
 \author{Joseph Derkin}
-\date{November 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge can serve as one point of an energy calibration of the detector, which is the main purpose of the fit and the first step towards target thicknesses from the energy loss in the target; the calibration itself is discussed here but not yet performed. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data). It is demonstrated on two example data sets: four calibration targets (Ta, Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
+\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, which will follow the method of Sargood for a target layer on a thick (stopping) backing. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on two example data sets: four calibration targets (Ta, Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.415~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
 \end{abstract}
 
 \section{Introduction}
@@ -32,6 +32,8 @@
 In Rutherford backscattering spectrometry a beam of light ions scatters elastically from the nuclei of a target, and the energy spectrum of the backscattered particles is recorded at a fixed angle. Each element at the target surface produces a characteristic high-energy edge. The position of this edge identifies the element through the kinematics of the collision, and the edges of a set of known targets fix the energy calibration of the detector. The sharpness of an edge measures the energy resolution of the system, and the energy spread of the signal from a layer measures the thickness of that layer.
 
 This note describes the shape of RBS spectra for the target types met in practice (Section~\ref{sec:spectra}), the function used to fit the edges (Section~\ref{sec:function}), the meaning of the fitted parameters (Section~\ref{sec:parameters}), the fit procedure and input data in \code{rbs\_analysis.py} (Section~\ref{sec:procedure}), and the use of the fitted edges for an energy calibration (Section~\ref{sec:calibration}). Section~\ref{sec:examples} applies the method to the example spectra.
+
+The edge fit and the energy calibration apply to any target type. The program is aimed, however, at the targets used in nuclear-reaction measurements: a target layer on a thick (stopping) backing. The thickness analysis that will be added next assumes this geometry and follows Sargood~\cite{sargood}.
 
 \section{RBS Spectra}
 \label{sec:spectra}
@@ -78,7 +80,7 @@ A self-supporting foil has no substrate. Most of the beam passes through the foi
 
 \subsection{Towards thickness measurements}
 
-Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. The procedure is described by Sargood~\cite{sargood} and will be added to the program later. The edge positions determined here are its starting point.
+Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. For a target of practical thickness the surface-energy approximation of Eq.~\eqref{eq:dE} is not sufficient: the stopping power changes as the beam slows down in the layer, on the way in and on the way out, and the energy loss has to be integrated through the layer with tabulated stopping powers, for example from SRIM~\cite{srim}. This procedure, following Sargood~\cite{sargood} for a target layer on a thick backing, is the next addition to the program. The calibrated edge positions determined here are its starting point.
 
 \section{Fit Function}
 \label{sec:function}
@@ -164,7 +166,7 @@ The runs of one experiment are listed in a run list, \code{Data/<experiment>/run
 \begin{verbatim}
   file   fit_low fit_high   [plot_low plot_high]   [options]
 \end{verbatim}
-Writing \code{auto} in place of the fit window selects the automatic window, and the options are \code{name=}, \code{rebin=}, \code{bins=} and \code{range=low:high}. Plots and results are written to \code{Plots/<experiment>/} and \code{Outputs/<experiment>/}.
+Writing \code{auto} in place of the fit window selects the automatic window, and the options are \code{name=}, \code{rebin=}, \code{bins=}, \code{range=low:high}, and for the energy calibration \code{target=} (an id in the mass library) or \code{mass=} (the target mass in u). The beam, beam energy and scattering angle of an experiment are kept in a file \code{setup.txt} in the same folder. Neither file has to be edited by hand: when the program runs in a terminal and this information is missing, it asks for it and saves the answers (Section~\ref{sec:calibration}). Plots and results are written to \code{Plots/<experiment>/} and \code{Outputs/<experiment>/}.
 
 \section{Energy Calibration}
 \label{sec:calibration}
@@ -174,11 +176,26 @@ The purpose of the edge fit is to tie channels to energies. For a surface edge t
 E = g\,x_0 + b
 \label{eq:cal}
 \end{equation}
-gives the gain $g$ (keV/channel) and the offset $b$. With two or more well-separated edges both parameters are determined; additional edges test the linearity. The uncertainty of each point is $\delta x_0$, plus the uncertainty of $E_0$, which shifts all points together.
+gives the gain $g$ (keV/channel) and the offset $b$. With two well-separated edges both parameters are determined; additional edges test the linearity.
 
-Points must be surface edges. The front edge of a film or foil qualifies. The edge of a substrate under a film does not, since it is shifted by the energy lost in the film (Section~\ref{sec:spectra}). Natural elements with several isotopes give overlapping edges. For natural copper the $^{63}$Cu and $^{65}$Cu edges lie close together, and the fitted edge lies between them. In that case the abundance-weighted $K$ is a reasonable first approximation, but a fit with one cliff per isotope is more accurate.
+\subsection{Masses}
 
-The calibration fit is not part of the program yet. Once it is, the calibrated spectrum is the input to the thickness determination of Eq.~\eqref{eq:dE}. The targets of Experiment~1 (Ta, Au, Cu and C) were chosen for this purpose: their edges span most of the spectrum, from the light C edge near channel 80 to the heavy Ta and Au edges near channel 310, which fixes both the gain and the offset.
+The masses entering $K$ are taken from a mass library, the text file \code{mass\_library.txt}. It lists the beams ($^4$He by default, and $^1$H, $^2$H, $^3$He) and the targets, each target with an id number by which a run refers to it (\code{target=}\textit{id} in the run list). Masses are AME2020 atomic masses~\cite{ame2020}, with natural isotopic abundances from IUPAC~\cite{iupac}. A target entry describes one edge, so its mass is that of the nuclei forming the fitted edge:
+\begin{itemize}[leftmargin=1.2em]
+\item Points must be surface edges. The front edge of a film or foil qualifies. The edge of a substrate under a film does not, since it is shifted by the energy lost in the film (Section~\ref{sec:spectra}).
+\item For a heavy element with several isotopes the edges overlap. For natural copper the $^{63}$Cu and $^{65}$Cu edges lie closer than the resolution, the fitted edge lies between them, and the abundance-weighted mass is used.
+\item For light elements the isotope edges are resolved, and the fitted (highest) edge belongs to the heaviest isotope present in quantity: $^{11}$B for natural boron, $^{14}$C for carbon enriched in $^{14}$C. The minor isotopes give separate, weaker edges below it.
+\item For a compound the fitted edge is normally that of the heaviest element: La for LaF$_3$, F for LiF, O for BeO. An enrichment of a lighter element, as for $^{10}$Be-enriched BeO, moves only the edge of that element, which has its own entry.
+\end{itemize}
+New targets are added by a line in the library, or a run is given its mass directly with \code{mass=}.
+
+\subsection{Fit}
+
+The edge energies $KE_0$ are exact for given $E_0$ and $\theta$, and the uncertainties are those of the edge positions. The fit is therefore made as $x_0=a\,E+c$, weighted by $1/\delta x_0^2$, and inverted to $g=1/a$ and $b=-c/a$, with the covariance matrix propagated. The program reports $g$, $b$, their correlation, $\chi^2$ and ndf, the residual of each edge in keV, and the resolution of each run in keV, $g\sigma$ and the FWHM $2.355\,g\sigma$. The uncertainty of $E_0$ is not included; it shifts all edge energies together and changes $g$ and $b$ but not the quality of the fit.
+
+When the program runs in a terminal and an experiment has no \code{setup.txt}, it asks for the beam, the beam energy and the scattering angle, and for every run without a target it prints the mass library and asks for an id. The answers are saved, so they are asked only once. If information is missing, or fewer than two different target edges were fitted, the edge fits are still made and the calibration is skipped with a message naming what is missing. A calibration may only combine spectra with the same channel axis, that is, the same electronics and binning.
+
+The calibrated spectrum is the input to the thickness determination of Section~\ref{sec:spectra}. The targets of Experiment~1 (Ta, Au, Cu and C) were chosen for this purpose: their edges span most of the spectrum, from the light C edge near channel 80 to the heavy Ta and Au edges near channel 310, which fixes both the gain and the offset (Section~\ref{sec:examples}).
 
 \section{Example Spectra}
 \label{sec:examples}
@@ -215,6 +232,35 @@ The edges are located to 0.04~channel for the heavy targets and to 0.15~channel 
 \label{fig:run1}
 \end{figure}
 
+The four edges give the energy calibration of Fig.~\ref{fig:cal} and Table~\ref{tab:cal}, with $E_0=2.2$~MeV and $\theta=168^\circ$:
+\begin{equation*}
+g = 6.4147\pm0.0038~\text{keV/channel},\qquad b = 30.7\pm1.1~\text{keV},
+\end{equation*}
+with a correlation of $-0.99$ between $g$ and $b$. The line describes all four edges to within 1.4~keV over 1.5~MeV, but $\chi^2=43.3$ for 2 degrees of freedom shows that the residuals exceed the statistical uncertainties of the edge positions (0.3~keV for the heavy targets). The largest deviations are between Ta and Au, whose edges are 14.4~keV apart in $KE_0$ but $2.61$ channels (16.7~keV) apart in the spectra. A thin surface layer on the thick Ta target, such as an oxide, would lower its edge by the energy lost in that layer, and a small nonlinearity of the electronics would act similarly; effects of this size, about 1~keV, set the systematic limit of the calibration rather than the counting statistics. With the calibration, the resolutions of Table~\ref{tab:exp1} correspond to $\sigma=6$--$10$~keV (FWHM 15--23~keV).
+
+\begin{table}[H]
+\centering\small
+\caption{Energy calibration of Experiment~1 ($^4$He, $E_0=2.2$~MeV, $\theta=168^\circ$). Residual: $KE_0-(g x_0+b)$.}
+\label{tab:cal}
+\begin{tabular}{l l c c c c c}
+\toprule
+Run & Target & $m_2$ (u) & $K$ & $KE_0$ (keV) & Residual (keV) & $g\sigma$ (keV) \\
+\midrule
+run\_1 & Ta (library id 2)      & 180.9480 & 0.91619 & 2015.62 & $+1.34\pm0.26$ & $7.29\pm0.24$ \\
+run\_2 & Au (id 1)              & 196.9666 & 0.92274 & 2030.03 & $-0.99\pm0.26$ & $6.34\pm0.20$ \\
+run\_3 & natural Cu (id 3)      & 63.5460  & 0.77917 & 1714.17 & $-0.39\pm0.28$ & $9.79\pm0.23$ \\
+run\_4 & natural C (id 4)       & 12.0000  & 0.25343 & 557.54  & $+0.83\pm0.97$ & $7.65\pm1.12$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{fig_energy_calibration.png}
+\caption{Energy calibration of Experiment~1: edge energies $KE_0$ against the fitted edge positions, with the fitted line (top) and the residuals (bottom), as drawn by the program.}
+\label{fig:cal}
+\end{figure}
+
 \subsection{Experiment 2: self-supporting Au foil}
 
 The second data set is a single run (run008) on a self-supporting Au foil, from a separate experiment with a 16-bit digitizer. The same run is supplied in three formats, to show the input options:
@@ -232,7 +278,7 @@ Figure~\ref{fig:au} compares the run008 spectrum with the Au film on a substrate
 \label{fig:au}
 \end{figure}
 
-The front edge of the foil peak is fitted in each format (Table~\ref{tab:exp2}, Fig.~\ref{fig:run008}). The text file and the event data, binned identically, give the same fit ($\chi^2=250.9$ for 296 degrees of freedom in both), and the edge position agrees once expressed in the same units: $x_0=2580.58$ channels corresponds to $(2580.58-\tfrac12)\times30000/8192=9448.5$ digitizer units. The TH1, with a different binning, gives the same edge within its uncertainty. The resolution of $\sigma=20$ channels (74 digitizer units) reflects the fine binning of this data set rather than a poor detector. Its value in keV follows once the energy calibration is known.
+The front edge of the foil peak is fitted in each format (Table~\ref{tab:exp2}, Fig.~\ref{fig:run008}). The text file and the event data, binned identically, give the same fit ($\chi^2=250.9$ for 296 degrees of freedom in both), and the edge position agrees once expressed in the same units: $x_0=2580.58$ channels corresponds to $(2580.58-\tfrac12)\times30000/8192=9448.5$ digitizer units. The TH1, with a different binning, gives the same edge within its uncertainty. The resolution of $\sigma=20$ channels (74 digitizer units) reflects the fine binning of this data set rather than a poor detector. Its value in keV follows from an energy calibration, which this data set cannot provide: it contains a single Au edge, and the beam energy and angle are not recorded with it. The program fits the edges and reports the calibration as skipped.
 
 \begin{table}[H]
 \centering\small
@@ -259,6 +305,9 @@ Input & Window & $x_0$ & $\sigma$ & $\chi^2/\mathrm{ndf}$ \\
 \begin{thebibliography}{9}
 \bibitem{chu} W.-K. Chu, J. W. Mayer and M.-A. Nicolet, \emph{Backscattering Spectrometry} (Academic Press, New York, 1978).
 \bibitem{simnra} M. Mayer, \emph{SIMNRA User's Guide}, Max-Planck-Institut f\"ur Plasmaphysik, Garching.
+\bibitem{ame2020} M. Wang, W. J. Huang, F. G. Kondev, G. Audi and S. Naimi, \emph{The AME 2020 atomic mass evaluation (II)}, Chin. Phys. C \textbf{45}, 030003 (2021).
+\bibitem{iupac} IUPAC Commission on Isotopic Abundances and Atomic Weights, \emph{Isotopic compositions of the elements}, ciaaw.org.
+\bibitem{srim} J. F. Ziegler, M. D. Ziegler and J. P. Biersack, \emph{SRIM -- The stopping and range of ions in matter (2010)}, Nucl. Instrum. Methods B \textbf{268}, 1818 (2010).
 \bibitem{sargood} D. G. Sargood, \emph{Charged particle reaction cross sections and nucleosynthesis}, Phys. Rep. \textbf{93}, 61 (1982).
 \end{thebibliography}
 

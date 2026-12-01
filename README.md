@@ -1,15 +1,20 @@
 # RBS-Analysis
 
-General-purpose tool for Rutherford backscattering (RBS) spectra: plot the spectra and fit the
-backscattering edges ("cliffs") to get the edge position x0 and the resolution σ. The edge
-positions are the input to an energy calibration (write-up, Section 6).
+General-purpose tool for Rutherford backscattering (RBS) spectra: plot the spectra, fit the
+backscattering edges ("cliffs") to get the edge position x0 and the resolution σ, and turn the
+edges of known targets into an energy calibration of the detector.
+
+The edge fit and the calibration work for any target type. The tool is aimed at the targets used
+in nuclear-reaction measurements, a target layer on a thick (stopping) backing, whose thickness
+will be determined following Sargood (next feature, see the write-up).
 
 | path | what |
 |---|---|
-| `rbs_analysis.py` | the program: read spectra, plot them, fit the edge |
-| `Data/<experiment>/` | spectra and the run list `runs.txt` of one experiment |
+| `rbs_analysis.py` | the program: read spectra, plot them, fit the edges, energy calibration |
+| `mass_library.txt` | beam and target masses for the kinematic factor, with a call number (id) per target |
+| `Data/<experiment>/` | spectra, the run list `runs.txt` and the beam setup `setup.txt` of one experiment |
 | `Plots/<experiment>/` | `<run>.png` (spectrum) and `<run>_fitted.png` (fit); created when you run |
-| `Outputs/<experiment>/` | `cliff_fit_results.csv` (every number), `cliff_fit_summary.txt` (readable table); created when you run |
+| `Outputs/<experiment>/` | `cliff_fit_results.csv` (every number), `cliff_fit_summary.txt` (readable table), `energy_calibration.txt/.csv`; created when you run |
 | `Docs/` | write-up `RBS_cliff_fit_method.pdf`, its source, `rbs.zip` for Overleaf, build scripts |
 
 ## Installation
@@ -45,8 +50,35 @@ fork; suggestions back are welcome as pull requests or issues.
   ```
 
   `auto` in place of the fit window lets the program choose it. Options: `name=...`, `rebin=N`,
-  `bins=N`, `range=LOW:HIGH`. Windows and plot ranges are in the x units of each spectrum
+  `bins=N`, `range=LOW:HIGH`, and for the calibration `target=ID` (from `mass_library.txt`) or
+  `mass=M2` (target mass in u). Windows and plot ranges are in the x units of each spectrum
   (channels of a text file, bin centres of a TH1, recorded values of event data).
+* **Beam setup** `Data/<experiment>/setup.txt`: beam (default `4He`), beam energy in MeV and
+  scattering angle in degrees. Leave a value empty if it is not known.
+
+## Energy calibration
+
+For every run with a target, the fitted edge x0 is paired with its energy K·E0 (K from the beam
+mass, the target mass and the angle), and a straight line E = gain·x0 + offset is fitted. Results:
+`Outputs/<experiment>/energy_calibration.txt` and `.csv` (gain, offset, residuals, and each
+run's resolution σ and FWHM in keV) and `Plots/<experiment>/energy_calibration.png`.
+
+You don't have to edit the files by hand: when you run the program in a terminal and an
+experiment has no `setup.txt`, it asks for the beam, energy and angle, and for every run without a
+target it prints the mass library and asks for an id (or a mass). The answers are saved in
+`setup.txt` and `runs.txt`, so you are asked only once; `--ask` asks again, `--no-prompt` never
+asks. If something is missing (no energy, no targets, or fewer than two different target edges)
+the fits still run, and the calibration is skipped with a message that says what to add.
+
+**Mass library.** `mass_library.txt` has a `[beams]` section (4He, 1H, 2H, 3He) and a `[targets]`
+section, one line per edge: `id  mass(u)  name  note`. Masses are AME2020 atomic masses, natural
+abundances from IUPAC. Each line is the element or isotope whose edge the fit measures: a heavy
+natural element with unresolved isotopes uses the abundance-weighted mass (Cu); light elements
+with resolved isotope edges use the isotope of the highest edge (B: 11B); a compound uses the
+element whose edge is fitted (`LiF:F`, `BeO:O`), normally the heaviest. To add a target, copy a
+line, give it a new id and its mass, and use `target=<id>` in `runs.txt`.
+
+Use only runs with the same x axis (same electronics and binning) in one calibration.
 
 ## Usage
 
@@ -57,10 +89,12 @@ python rbs_analysis.py Data/Experiment_1/run_1.txt --window 265 320
 python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
 python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto
 python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
+python rbs_analysis.py --ask                       # re-enter beam, energy, angle and targets
 python rbs_analysis.py --help
 ```
 
-Files given on the command line write to `Plots/` and `Outputs/` directly. Add `--show` for
+Files given on the command line write to `Plots/` and `Outputs/` directly (no energy calibration:
+that needs a run list). Add `--show` for
 interactive windows. Plot sizes: `FONT_SIZE`, `LABEL_SIZE`, `FIGSIZE`, `DATA_STYLE` at the top of
 `rbs_analysis.py`. From python or a notebook:
 
@@ -75,11 +109,12 @@ rbs.plot_cliff_fit(spec, result)
 
 * **Experiment_1**: 2.2 MeV ⁴He, detector at 168°, 1024 channels. run_1 thick Ta (stopping
   target), run_2 Au film and run_3 natural Cu film on a light substrate, run_4 self-supporting
-  natural C foil (transmission target).
+  natural C foil (transmission target). Energy calibration: gain 6.415 keV/ch, offset 30.7 keV.
 * **Experiment_2**: self-supporting Au foil (run008) from a 16-bit digitizer, in three formats:
   `run008.txt` (8192 channels), `run008_histos.root` (TH1, one bin per ADC unit) and
   `run008_raw.root` (event-by-event tree). With the binning in `runs.txt` the text file and the
-  tree give the identical fit.
+  tree give the identical fit. Beam energy and angle are not known and all three runs are the
+  same Au edge, so this example shows the "calibration skipped" message.
 
 ## Write-up and Overleaf
 

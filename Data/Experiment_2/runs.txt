@@ -12,7 +12,11 @@
 #   tree        ADC units; binned here exactly as the text file (8192 bins over
 #               0-30000), so its fit reproduces the text-file fit
 # Fit windows and plot ranges are in the units of each spectrum.
+# Energy calibration: all three runs are the same Au edge (target=1), one energy,
+# so no calibration line can be fitted here (and the beam energy and angle are
+# not known, see setup.txt). An energy calibration must only combine spectra
+# with the same x axis.
 
-run008.txt                                                   2400 2700    0  3000
-run008_histos.root:event0/mdpp16_scp_amplitude[4]            8700 9900    0 11000   rebin=8
-run008_raw.root:event0/mdpp16_scp/mdpp16_scp_amplitude[4]    8787 9886    0 11000   bins=8192 range=0:30000
+run008.txt                                                   2400 2700    0  3000   target=1
+run008_histos.root:event0/mdpp16_scp_amplitude[4]            8700 9900    0 11000   rebin=8   target=1
+run008_raw.root:event0/mdpp16_scp/mdpp16_scp_amplitude[4]    8787 9886    0 11000   bins=8192 range=0:30000   target=1

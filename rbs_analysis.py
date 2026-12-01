@@ -15,6 +15,13 @@ rbs_analysis.py -- general-purpose Rutherford Backscattering (RBS) spectrum tool
    with their uncertainties, chi^2 and ndf.
 4. Writes the fit plots (Plots/<run>_fitted.png) and the results
    (Outputs/cliff_fit_results.csv, Outputs/cliff_fit_summary.txt).
+5. Energy calibration: with the beam, beam energy and scattering angle of an
+   experiment (Data/<experiment>/setup.txt) and the target of each run
+   (target=<id> from mass_library.txt), every fitted edge x0 is paired with
+   its energy K*E0 and a straight line E = gain*x0 + offset is fitted
+   (Plots/energy_calibration.png, Outputs/energy_calibration.txt/.csv).
+   Missing information is asked for in the terminal; without it the
+   calibration is skipped with a message saying what is missing.
 
 The fit function and the meaning of every reported number are described in
 Docs/RBS_cliff_fit_method.pdf.
@@ -38,6 +45,7 @@ Or from python / a notebook:
 import argparse
 import csv
 import math
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -52,6 +60,9 @@ RBS_DIR = Path(__file__).resolve().parent
 DATA_DIR = RBS_DIR / "Data"
 PLOT_DIR = RBS_DIR / "Plots"
 OUTPUT_DIR = RBS_DIR / "Outputs"
+MASS_LIBRARY = RBS_DIR / "mass_library.txt"   # beam and target masses
+SETUP_FILE = "setup.txt"                      # beam, energy, angle; one per experiment folder
+DEFAULT_BEAM = "4He"
 
 # Error assigned to an empty channel.
 ZERO_COUNT_ERROR = 1.14
@@ -590,7 +601,7 @@ def plot_cliff_fit(spectrum, result, show=False, plot_dir=PLOT_DIR):
 # 6. Output tables
 # =============================================================================
 RESULT_COLUMNS = [
-    "name", "file", "fit_low", "fit_high", "window_source", "n_points",
+    "name", "file", "target", "fit_low", "fit_high", "window_source", "n_points",
     "slope_fitted",
     "x0_ch", "x0_err_ch", "sigma_ch", "sigma_err_ch",
     "alpha_per_ch", "alpha_err_per_ch", "scale", "scale_err",
@@ -670,9 +681,419 @@ def _provenance():
 
 
 # =============================================================================
-# 7. Run list and command line
+# 7. Mass library, beam setup and energy calibration
 # =============================================================================
-RUN_OPTIONS = ("name", "rebin", "bins", "range")
+def read_mass_library(path=MASS_LIBRARY):
+    """
+    Read mass_library.txt: a [beams] section (name, mass in u, note) and a
+    [targets] section (id, mass in u, name, note). Each target line is one
+    edge: the element or isotope whose surface edge is fitted.
+    """
+    path = Path(path)
+    library = {"beams": {}, "targets": {}}
+    section = None
+    with open(path) as handle:
+        for number, line in enumerate(handle, 1):
+            text = line.split("#", 1)[0].strip()
+            if not text:
+                continue
+            try:
+                if text.startswith("[") and text.endswith("]"):
+                    section = text[1:-1].strip().lower()
+                    if section not in library:
+                        raise ValueError(f"unknown section [{section}]")
+                    continue
+                fields = text.split()
+                if section == "beams":
+                    library["beams"][fields[0]] = {
+                        "name": fields[0], "mass": float(fields[1]), "note": " ".join(fields[2:])}
+                elif section == "targets":
+                    library["targets"][fields[0]] = {
+                        "id": fields[0], "mass": float(fields[1]), "name": fields[2],
+                        "note": " ".join(fields[3:])}
+                else:
+                    raise ValueError("entry before [beams] or [targets]")
+            except (IndexError, ValueError) as exc:
+                raise ValueError(f"{path}, line {number}: {line.strip()!r}: {exc}") from exc
+    return library
+
+
+def print_mass_library(library):
+    """The beams and targets of the library, with their ids."""
+    print(f"Mass library ({_relative(MASS_LIBRARY)}):")
+    print("  beams:   " + ", ".join(library["beams"]))
+    print(f"  {'id':>4}  {'m2 (u)':>14}  name")
+    for t in library["targets"].values():
+        print(f"  {t['id']:>4}  {t['mass']:>14.6f}  {t['name']:<16} {t['note']}")
+
+
+def kinematic_factor(m1, m2, theta_deg):
+    """K = E1/E0 for elastic scattering of m1 on m2 at lab angle theta."""
+    theta = math.radians(theta_deg)
+    root = m2 ** 2 - (m1 * math.sin(theta)) ** 2
+    if root < 0 or (m2 <= m1 and theta_deg >= 90.0):
+        raise ValueError(f"mass {m1:g} u cannot scatter from mass {m2:g} u to {theta_deg:g} degrees")
+    return ((m1 * math.cos(theta) + math.sqrt(root)) / (m1 + m2)) ** 2
+
+
+def read_setup(path):
+    """
+    Data/<experiment>/setup.txt: beam, energy (MeV), angle (degrees), as
+    key = value lines. Returns None if the file does not exist; a value left
+    empty is None.
+    """
+    path = Path(path)
+    if not path.exists():
+        return None
+    setup = {"beam": DEFAULT_BEAM, "energy": None, "angle": None}
+    with open(path) as handle:
+        for number, line in enumerate(handle, 1):
+            text = line.split("#", 1)[0].strip()
+            if not text:
+                continue
+            key, _, value = (part.strip() for part in text.partition("="))
+            if key not in setup or not _:
+                raise ValueError(f"{path}, line {number}: {line.strip()!r}: expected beam/energy/angle = value")
+            if key == "beam":
+                setup["beam"] = value or DEFAULT_BEAM
+            else:
+                setup[key] = float(value) if value else None
+    return setup
+
+
+def write_setup(path, setup):
+    """Write setup.txt (see read_setup)."""
+    def show(value):
+        return "" if value is None else f"{value:g}"
+    with open(path, "w") as handle:
+        handle.write(
+            "# Beam and detector for the runs in this folder (energy calibration).\n"
+            "# Written by rbs_analysis.py; edit it here, or run with --ask. Leave a value\n"
+            "# empty if it is not known: the calibration is then skipped.\n"
+            f"beam   = {setup['beam']:<10}# name from mass_library.txt [beams], or m1 in u\n"
+            f"energy = {show(setup['energy']):<10}# beam energy E0 in MeV\n"
+            f"angle  = {show(setup['angle']):<10}# scattering angle in degrees\n")
+
+
+def beam_mass(beam, library):
+    """m1 in u from a beam name in the library, or a number."""
+    if beam in library["beams"]:
+        return library["beams"][beam]["mass"]
+    try:
+        return float(beam)
+    except ValueError:
+        raise ValueError(f"beam {beam!r} is not in {MASS_LIBRARY.name} "
+                         f"({', '.join(library['beams'])}) and is not a mass") from None
+
+
+def run_target(run, library):
+    """{"label", "mass"} of the run's target (target=<id> or mass=<u>), or None."""
+    if run.get("target") is not None:
+        target = library["targets"].get(str(run["target"]))
+        if target is None:
+            raise ValueError(f"target={run['target']}: no such id in {MASS_LIBRARY.name}")
+        return {"label": target["name"], "mass": target["mass"]}
+    if run.get("mass") is not None:
+        return {"label": f"m2={float(run['mass']):g}", "mass": float(run["mass"])}
+    return None
+
+
+def _ask(prompt, default=None, convert=str):
+    """Ask in the terminal. Enter keeps the default, "-" clears it."""
+    shown = f" [{default}]" if default not in (None, "") else ""
+    while True:
+        try:
+            answer = input(f"{prompt}{shown}: ").strip()
+        except EOFError:
+            answer = ""
+        if not answer:
+            return default
+        if answer == "-":
+            return None
+        try:
+            return convert(answer)
+        except ValueError as exc:
+            print(f"   {exc}" if str(exc) else "   not understood, try again")
+
+
+def ask_setup(path, library):
+    """Ask for beam, energy and angle; write them to setup.txt."""
+    current = read_setup(path) or {"beam": DEFAULT_BEAM, "energy": None, "angle": None}
+    print(f"\nBeam and detector for {_relative(path.parent)} "
+          "(Enter keeps the value in [ ], '-' leaves it empty)")
+    print("  beams in the library: " + ", ".join(library["beams"]))
+
+    def check_beam(text):
+        beam_mass(text, library)
+        return text
+
+    def positive(text):
+        value = float(text)
+        if value <= 0:
+            raise ValueError("must be positive")
+        return value
+
+    setup = {
+        "beam": _ask("  beam", current["beam"], check_beam) or DEFAULT_BEAM,
+        "energy": _ask("  beam energy E0 (MeV)", current["energy"], positive),
+        "angle": _ask("  scattering angle (degrees)", current["angle"], positive),
+    }
+    write_setup(path, setup)
+    print(f"  saved in {_relative(path)}")
+    return setup
+
+
+def ask_targets(runs, library, ask_all=False):
+    """
+    Ask for the target of every run that has none (every run if ask_all),
+    then offer to write the answers into runs.txt as target=<id> / mass=<u>.
+    """
+    todo = [r for r in runs if ask_all or (r.get("target") is None and r.get("mass") is None)]
+    if not todo:
+        return
+    print(f"\nTargets for {_relative(todo[0]['run_list'])}")
+    print_mass_library(library)
+    print("Enter an id from the list or a mass in u (e.g. 62.93); "
+          "Enter keeps the value in [ ] (none: run not used in the calibration).")
+
+    def check(text):
+        if text in library["targets"]:
+            return ("target", text)
+        try:
+            return ("mass", f"{float(text):g}")
+        except ValueError:
+            raise ValueError(f"{text!r} is neither an id in the list nor a mass") from None
+
+    changed = []
+    for run in todo:
+        current = (("target", run["target"]) if run.get("target") is not None else
+                   ("mass", run["mass"]) if run.get("mass") is not None else None)
+        shown = None if current is None else current[1]
+        answer = _ask(f"  {run['label']}", shown, check)
+        if answer is None or answer == shown:
+            continue
+        if isinstance(answer, str):          # default kept as a plain string
+            continue
+        key, value = answer
+        run["target"], run["mass"] = (value, None) if key == "target" else (None, value)
+        changed.append((run, key, value))
+
+    if changed:
+        save = _ask("Write these targets into runs.txt? (y/n)", "y")
+        if save and save.lower().startswith("y"):
+            for run, key, value in changed:
+                set_run_option(run["run_list"], run["line"], key, value)
+            print(f"  saved in {_relative(changed[0][0]['run_list'])}")
+
+
+def set_run_option(path, line_number, key, value):
+    """Set key=value on one line of a run list (target= and mass= replace each other)."""
+    path = Path(path)
+    lines = path.read_text().splitlines(keepends=True)
+    line = lines[line_number - 1].rstrip("\n")
+    code, hash_, comment = line.partition("#")
+    for k in ("target", "mass"):
+        code = re.sub(rf"\s+{k}=\S+", "", code)
+    code = f"{code.rstrip()}   {key}={value}"
+    lines[line_number - 1] = code + (f"   #{comment}" if hash_ else "") + "\n"
+    path.write_text("".join(lines))
+
+
+def fit_energy_calibration(points):
+    """
+    Weighted straight-line fit E = gain*x0 + offset to the calibration points
+    (dicts with x0, x0_err in channels and energy in keV). The energies are
+    exact and the edge positions carry the uncertainties, so the fit is done
+    as x0 = a*E + c with weights 1/x0_err^2 and inverted: gain = 1/a,
+    offset = -c/a, with the covariance propagated.
+    """
+    x = np.array([p["x0"] for p in points], float)
+    sx = np.array([p["x0_err"] for p in points], float)
+    energy = np.array([p["energy"] for p in points], float)
+    if np.unique(np.round(energy, 6)).size < 2:
+        raise ValueError("needs edges at two or more different energies")
+    w = 1.0 / sx ** 2
+    S, Se, See = w.sum(), (w * energy).sum(), (w * energy ** 2).sum()
+    Sx, Sex = (w * x).sum(), (w * energy * x).sum()
+    det = S * See - Se ** 2
+    a = (S * Sex - Se * Sx) / det
+    c = (See * Sx - Se * Sex) / det
+    cov_ac = np.array([[S, -Se], [-Se, See]]) / det
+    jac = np.array([[-1.0 / a ** 2, 0.0], [c / a ** 2, -1.0 / a]])   # d(gain, offset)/d(a, c)
+    cov = jac @ cov_ac @ jac.T
+    gain, offset = 1.0 / a, -c / a
+    chi2 = float((w * (x - a * energy - c) ** 2).sum())
+    ndf = x.size - 2
+    fitted = gain * x + offset
+    for p, e_fit in zip(points, fitted):
+        p["energy_fit"] = float(e_fit)
+        p["residual"] = float(p["energy"] - e_fit)
+        p["residual_err"] = abs(gain) * p["x0_err"]
+    return {
+        "gain": gain, "offset": offset,
+        "gain_err": math.sqrt(cov[0, 0]), "offset_err": math.sqrt(cov[1, 1]),
+        "correlation": cov[0, 1] / math.sqrt(cov[0, 0] * cov[1, 1]),
+        "covariance": cov, "chi2": chi2, "ndf": ndf,
+        "reduced_chi2": chi2 / ndf if ndf > 0 else float("nan"),
+        "points": points,
+    }
+
+
+def energy_calibration(rows, setup, setup_path, library, title, plot_dir, output_dir, show=False):
+    """
+    Calibrate one experiment from its fitted edges, or print what is missing.
+    rows: results of analyse_runs (with the run's target attached).
+    """
+    print("Energy calibration:")
+    missing = []
+    if setup is None:
+        missing.append(f"no {_relative(setup_path)}: run again to be asked for the beam, "
+                       "energy and angle (or use --ask)")
+    else:
+        empty = [k for k in ("energy", "angle") if setup[k] is None]
+        if empty:
+            missing.append(f"beam {' and '.join(empty)} not given in {_relative(setup_path)}")
+    no_target = [r["name"] for r in rows if r.get("target_info") is None]
+    with_target = [r for r in rows if r.get("target_info") is not None]
+    energies = set()
+    if setup is not None and not missing:
+        m1 = beam_mass(setup["beam"], library)
+        for r in with_target:
+            r["kinematic_factor"] = kinematic_factor(m1, r["target_info"]["mass"], setup["angle"])
+            r["edge_energy"] = r["kinematic_factor"] * setup["energy"] * 1000.0
+            energies.add(round(r["edge_energy"], 6))
+    if no_target:
+        print(f"   no target for {', '.join(no_target)}: add target=<id> "
+              f"({MASS_LIBRARY.name}) or mass=<u> in runs.txt, or use --ask")
+    distinct = len(energies) if not missing else len({r["target_info"]["mass"] for r in with_target})
+    if distinct < 2:
+        missing.append(f"needs fitted edges of at least two different targets "
+                       f"(have {distinct})")
+    if missing:
+        for m in missing:
+            print(f"   {m}")
+        print("   -> skipped\n")
+        return None
+
+    points = [{"name": r["name"], "target": r["target_info"]["label"],
+               "m2": r["target_info"]["mass"], "K": r["kinematic_factor"],
+               "energy": r["edge_energy"], "x0": r["x0_ch"], "x0_err": r["x0_err_ch"],
+               "sigma": r["sigma_ch"], "sigma_err": r["sigma_err_ch"]} for r in with_target]
+    cal = fit_energy_calibration(points)
+    cal["setup"] = dict(setup, m1=beam_mass(setup["beam"], library))
+    if no_target:
+        print("   (runs without a target are not used)")
+    print(f"   gain = {cal['gain']:.4f} ± {cal['gain_err']:.4f} keV/ch, "
+          f"offset = {cal['offset']:.2f} ± {cal['offset_err']:.2f} keV, "
+          f"chi2/ndf = {cal['chi2']:.1f}/{cal['ndf']} ({len(points)} edges)")
+    txt_path, csv_path = write_energy_calibration(cal, output_dir, _provenance())
+    plot_path = plot_energy_calibration(cal, title, plot_dir, show)
+    print(f"   {_relative(txt_path)}, {_relative(csv_path)}\n   {_relative(plot_path)}\n")
+    return cal
+
+
+CALIBRATION_COLUMNS = ["name", "target", "m2_u", "K", "edge_energy_keV", "x0_ch", "x0_err_ch",
+                       "energy_fit_keV", "residual_keV", "residual_err_keV",
+                       "sigma_ch", "sigma_err_ch", "sigma_keV", "sigma_err_keV", "fwhm_keV"]
+
+
+def _calibration_rows(cal):
+    g = cal["gain"]
+    for p in cal["points"]:
+        yield {"name": p["name"], "target": p["target"], "m2_u": p["m2"], "K": p["K"],
+               "edge_energy_keV": p["energy"], "x0_ch": p["x0"], "x0_err_ch": p["x0_err"],
+               "energy_fit_keV": p["energy_fit"], "residual_keV": p["residual"],
+               "residual_err_keV": p["residual_err"],
+               "sigma_ch": p["sigma"], "sigma_err_ch": p["sigma_err"],
+               "sigma_keV": abs(g) * p["sigma"], "sigma_err_keV": abs(g) * p["sigma_err"],
+               "fwhm_keV": 2.3548 * abs(g) * p["sigma"]}
+
+
+def write_energy_calibration(cal, output_dir, provenance):
+    """Outputs/energy_calibration.txt (readable) and .csv (per-edge numbers)."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    s = cal["setup"]
+    head = (f"beam {s['beam']} (m1 = {s['m1']:.6f} u), E0 = {s['energy']:g} MeV, "
+            f"scattering angle {s['angle']:g} degrees")
+    fit = (f"gain = {cal['gain']:.8g} +- {cal['gain_err']:.3g} keV/ch, "
+           f"offset = {cal['offset']:.8g} +- {cal['offset_err']:.3g} keV, "
+           f"correlation = {cal['correlation']:.4f}, chi2 = {cal['chi2']:.4g}, ndf = {cal['ndf']}")
+    csv_path = output_dir / "energy_calibration.csv"
+    with open(csv_path, "w", newline="") as handle:
+        handle.write(f"# {provenance}\n# {head}\n# E = gain*x0 + offset: {fit}\n")
+        writer = csv.DictWriter(handle, fieldnames=CALIBRATION_COLUMNS)
+        writer.writeheader()
+        for row in _calibration_rows(cal):
+            writer.writerow({k: (f"{v:.8g}" if isinstance(v, float) else v) for k, v in row.items()})
+
+    txt_path = output_dir / "energy_calibration.txt"
+    with open(txt_path, "w") as handle:
+        handle.write(f"RBS energy calibration  --  {provenance}\n{head}\n")
+        handle.write("Fit E = gain * x0 + offset, edge energies K*E0 exact, weights from the x0 "
+                     "uncertainties.\nUncertainties: 1 standard deviation from the fit; "
+                     "the uncertainty of E0 is not included.\n\n")
+        handle.write(f"gain     = {cal['gain']:.5f} ± {cal['gain_err']:.5f} keV/ch\n")
+        handle.write(f"offset   = {cal['offset']:.3f} ± {cal['offset_err']:.3f} keV\n")
+        handle.write(f"correlation(gain, offset) = {cal['correlation']:.4f}\n")
+        handle.write(f"chi2 = {cal['chi2']:.1f}, ndf = {cal['ndf']}"
+                     + (f", chi2/ndf = {cal['reduced_chi2']:.2f}" if cal["ndf"] > 0 else
+                        " (two edges: the line goes through both points)") + "\n\n")
+        header = (f"{'run':<16}{'target':<15}{'m2 (u)':>11}{'K':>9}{'K*E0 (keV)':>12}"
+                  f"{'x0 (ch)':>18}{'residual (keV)':>18}{'sigma (keV)':>16}{'FWHM (keV)':>12}")
+        handle.write(header + "\n" + "-" * len(header) + "\n")
+        for r in _calibration_rows(cal):
+            handle.write(f"{r['name'][:15]:<16}{r['target'][:14]:<15}{r['m2_u']:>11.4f}"
+                         f"{r['K']:>9.5f}{r['edge_energy_keV']:>12.2f}"
+                         f"{r['x0_ch']:>10.3f} ± {r['x0_err_ch']:<5.3f}"
+                         f"{r['residual_keV']:>9.2f} ± {r['residual_err_keV']:<6.2f}"
+                         f"{r['sigma_keV']:>8.2f} ± {r['sigma_err_keV']:<5.2f}"
+                         f"{r['fwhm_keV']:>10.2f}\n")
+    return txt_path, csv_path
+
+
+def plot_energy_calibration(cal, title, plot_dir=PLOT_DIR, show=False):
+    """Edge energy vs. x0 with the fitted line, and the residuals below."""
+    import matplotlib.pyplot as plt
+
+    pts = cal["points"]
+    x = np.array([p["x0"] for p in pts])
+    energy = np.array([p["energy"] for p in pts])
+    res = np.array([p["residual"] for p in pts])
+    res_err = np.array([p["residual_err"] for p in pts])
+    span = max(x.max() - x.min(), 1.0)
+    line_x = np.linspace(x.min() - 0.08 * span, x.max() + 0.08 * span, 200)
+
+    fig, (ax, ax_res) = plt.subplots(2, 1, sharex=True, figsize=(FIGSIZE[0], FIGSIZE[1] * 1.15),
+                                     gridspec_kw={"height_ratios": [3, 1], "hspace": 0.05})
+    ax.plot(line_x, cal["gain"] * line_x + cal["offset"], color="red", linewidth=2, label="Fit")
+    ax.errorbar(x, energy, xerr=[p["x0_err"] for p in pts], fmt="o", color="black",
+                markersize=5, capsize=2, label="Edges")
+    for p in pts:
+        # A point with a close neighbour on its right gets its label on the left.
+        crowded = any(0 < q["x0"] - p["x0"] < 0.05 * span for q in pts)
+        ax.annotate(p["target"], (p["x0"], p["energy"]), textcoords="offset points",
+                    xytext=(-8, 4) if crowded else (6, -14), ha="right" if crowded else "left",
+                    fontsize=FONT_SIZE - 1)
+    lines = [rf"gain = {cal['gain']:.4f} $\pm$ {cal['gain_err']:.4f} keV/ch",
+             rf"offset = {cal['offset']:.2f} $\pm$ {cal['offset_err']:.2f} keV",
+             rf"$\chi^2$: {cal['chi2']:.1f}, ndf: {cal['ndf']}"]
+    ax.legend(loc="upper left", title="\n".join(lines))
+    ax.set_title(title)
+    ax.set_ylabel(r"Edge energy $KE_0$ (keV)")
+    ax.grid(True)
+
+    ax_res.axhline(0.0, color="red", linewidth=1.5)
+    ax_res.errorbar(x, res, yerr=res_err, fmt="o", color="black", markersize=5, capsize=2)
+    ax_res.set_xlabel(r"Edge position $x_0$ (channel)")
+    ax_res.set_ylabel("Data $-$ fit (keV)")
+    ax_res.grid(True)
+    return _save(fig, plot_dir / "energy_calibration.png", show)
+
+
+# =============================================================================
+# 8. Run list and command line
+# =============================================================================
+RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass")
 
 
 def read_run_list(path):
@@ -680,8 +1101,9 @@ def read_run_list(path):
     Read a run list (Data/<experiment>/runs.txt). One run per line:
         file  fit_low fit_high  [plot_low plot_high]  [options]
     "auto" in place of fit_low fit_high gives an automatic window. Options
-    are key=value words: name=..., rebin=N, and for event-mode ROOT data
-    bins=N and range=LOW:HIGH.
+    are key=value words: name=..., rebin=N, for event-mode ROOT data
+    bins=N and range=LOW:HIGH, and for the energy calibration target=<id>
+    (mass_library.txt) or mass=<m2 in u>.
     """
     path = Path(path)
     runs = []
@@ -705,8 +1127,13 @@ def read_run_list(path):
                 xlim = (float(rest[0]), float(rest[1])) if len(rest) >= 2 else None
                 hist_range = (tuple(float(v) for v in options["range"].split(":"))
                               if "range" in options else None)
+                if "mass" in options:
+                    float(options["mass"])
                 runs.append({
-                    "file": path.parent / fields[0], "window": window, "xlim": xlim,
+                    "file": path.parent / fields[0], "label": options.get("name", fields[0]),
+                    "run_list": path, "line": number,
+                    "target": options.get("target"), "mass": options.get("mass"),
+                    "window": window, "xlim": xlim,
                     "name": options.get("name"),
                     "rebin": int(options.get("rebin", 1)),
                     "nbins": int(options["bins"]) if "bins" in options else None,
@@ -749,6 +1176,11 @@ def parse_args(argv=None):
     parser.add_argument("--nbins", type=int, help="number of bins for event-mode ROOT data")
     parser.add_argument("--range", nargs=2, type=float, metavar=("LOW", "HIGH"), dest="hist_range",
                         help="histogram range for event-mode ROOT data")
+    parser.add_argument("--ask", action="store_true",
+                        help="ask again for beam, energy, angle and every run's target "
+                             "(current values offered as defaults)")
+    parser.add_argument("--no-prompt", action="store_true",
+                        help="never ask; use setup.txt and runs.txt as they are")
     parser.add_argument("--log", action="store_true", help="log y axis for the spectrum plots")
     parser.add_argument("--no-fit", action="store_true", help="only plot the spectra")
     parser.add_argument("--show", action="store_true", help="also show the plots on screen")
@@ -757,7 +1189,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds):
+def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds, library=None):
     """Plot and fit a list of runs; write one results table for them."""
     plot_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -782,7 +1214,10 @@ def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds):
             print(f"   fit FAILED in window {window}: {exc}")
             continue
 
-        rows.append(result_row(spec, result, source))
+        row = result_row(spec, result, source)
+        row["target_info"] = run_target(run, library) if library else None
+        row["target"] = row["target_info"]["label"] if row["target_info"] else ""
+        rows.append(row)
         plot_cliff_fit(spec, result, show=args.show, plot_dir=plot_dir)
         p, e = result["params"], result["errors"]
         print(f"   window {window[0]:g}-{window[1]:g} ({source}): "
@@ -821,9 +1256,19 @@ def main(argv=None):
     run_lists = [Path(p) for p in args.runs] if args.runs else find_run_lists()
     if not run_lists:
         sys.exit(f"no run lists found in {DATA_DIR}")
+    library = read_mass_library() if MASS_LIBRARY.exists() else None
+    if library is None:
+        print(f"no {MASS_LIBRARY.name}: energy calibration not available\n")
+    interactive = args.ask or (not args.no_prompt and sys.stdin.isatty())
     rows = []
     for run_list in run_lists:
         runs = read_run_list(run_list)
+        setup_path = run_list.resolve().parent / SETUP_FILE
+        if library is not None and interactive:
+            if args.ask or not setup_path.exists():
+                ask_setup(setup_path, library)
+            ask_targets(runs, library, ask_all=args.ask)
+            print()
         for run in runs:
             if args.xlim:
                 run["xlim"] = tuple(args.xlim)
@@ -832,8 +1277,13 @@ def main(argv=None):
         sub = run_list.resolve().parent.name
         sub = "" if run_list.resolve().parent == DATA_DIR else sub
         print(f"=== {run_list}")
-        rows += analyse_runs(runs, args, plot_dir / sub, output_dir / sub,
-                             alpha_bounds)
+        exp_rows = analyse_runs(runs, args, plot_dir / sub, output_dir / sub,
+                                alpha_bounds, library)
+        if library is not None and not args.no_fit:
+            energy_calibration(exp_rows, read_setup(setup_path), setup_path, library,
+                               f"{sub or 'Data'} energy calibration",
+                               plot_dir / sub, output_dir / sub, show=args.show)
+        rows += exp_rows
     return rows
 
 

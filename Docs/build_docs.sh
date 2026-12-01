@@ -21,12 +21,13 @@ if [ -z "$PYTHON" ]; then
     exit 1
 fi
 
-FIGS="fig_cliff_function.png fig_target_types.png fig_au_comparison.png fig_run_1.png fig_run_1_fitted.png fig_run008_fitted.png"
+FIGS="fig_cliff_function.png fig_target_types.png fig_au_comparison.png fig_run_1.png fig_run_1_fitted.png fig_run008_fitted.png fig_energy_calibration.png"
 
 "$PYTHON" make_method_figure.py
 cp ../Plots/Experiment_1/run_1.png         fig_run_1.png
 cp ../Plots/Experiment_1/run_1_fitted.png  fig_run_1_fitted.png
 cp ../Plots/Experiment_2/run008_fitted.png fig_run008_fitted.png
+cp ../Plots/Experiment_1/energy_calibration.png fig_energy_calibration.png
 
 if command -v pdflatex > /dev/null; then
     pdflatex -interaction=nonstopmode RBS_cliff_fit_method.tex > /dev/null

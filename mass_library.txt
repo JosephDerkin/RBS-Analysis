@@ -1,0 +1,41 @@
+# Mass library for rbs_analysis.py: the beam mass m1 and the target masses m2
+# used in the kinematic factor K (energy calibration). Lines starting with #
+# are comments; columns are separated by spaces; names have no spaces.
+#
+# Masses are atomic masses in u from the Atomic Mass Evaluation AME2020
+# (M. Wang et al., Chin. Phys. C 45, 030003 (2021)); isotopic abundances of
+# natural elements from IUPAC/CIAAW.
+#
+# Each target line describes ONE EDGE, i.e. the element (or isotope) whose
+# surface edge the cliff fit measures:
+#   * single isotope, or a heavy element with nearby isotopes: that mass, or the
+#     abundance-weighted mass when the isotope edges overlap (unresolved);
+#   * isotopes whose edges are resolved (light elements): the mass of the
+#     isotope that forms the highest edge;
+#   * compounds: the element whose edge is fitted (normally the heaviest one,
+#     whose edge lies highest), written compound:element.
+#
+# Adding a target: copy a line, give it a new id (any number not yet used),
+# its mass in u, a name without spaces and a short note. In runs.txt the run
+# then gets target=<id>. A mass can also be given directly with mass=<u>.
+
+[beams]
+# name   m1 (u)            note
+4He      4.00260325413     alpha (default beam)
+1H       1.00782503223     proton
+2H       2.01410177812     deuteron
+3He      3.01602932008     helion
+
+[targets]
+# id   m2 (u)            name              edge fitted / composition
+  1    196.96656879      Au                197Au (100%)
+  2    180.9479958       Ta                181Ta (99.988%)
+  3    63.54604          Cu(nat)           63Cu 69.15% + 65Cu 30.85%; edges unresolved: abundance-weighted mass
+  4    12.0000000        C(nat)            12C (98.93%); the 13C edge (1.07%) is negligible
+  5    14.0032419884     14C(97%)          14C edge of a target enriched to 97% 14C; the 12C edge (3%) lies lower, resolved
+  6    11.00930536       B(nat)            11B edge (80.1%); the 10B edge (19.9%) lies lower, resolved
+  7    138.9063563       LaF3:La           La edge of lanthanum fluoride (139La 99.91%); the F edge lies far lower
+  8    18.99840316       LiF:F             F edge of lithium fluoride (19F 100%); the Li edge lies lower
+  9    15.99491462       BeO:O             O edge of beryllium oxide (16O 99.76%), the highest edge of any BeO target, natural or 10Be-enriched
+ 10    9.01218306        BeO:Be            9Be edge of natural beryllium oxide (9Be 100%)
+ 11    10.01353469       10BeO(94%):Be     10Be edge of BeO enriched to 94% 10Be; the 9Be edge (6%) lies lower, resolved
