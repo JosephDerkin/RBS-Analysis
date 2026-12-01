@@ -24,7 +24,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, which will follow the method of Sargood for a target layer on a thick (stopping) backing. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on two example data sets: three calibration standards (Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.406~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
+\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, which will follow the method of Sargood for a target layer on a thick (stopping) backing. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on two example data sets: three calibration standards (Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.407~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
 \end{abstract}
 
 \section{Introduction}
@@ -220,9 +220,9 @@ Three calibration standards were measured with a 2.2~MeV $^4$He beam and a silic
 \toprule
 Run & Target & Window (channel) & $x_0$ (channel) & $\sigma$ (channel) & $\chi^2/\mathrm{ndf}$ \\
 \midrule
-run\_1 & Au film           & 298--319 & $311.837\pm0.040$ & $0.988\pm0.030$ & 29.1/17 \\
-run\_2 & natural Cu film   & 240--269 & $262.503\pm0.044$ & $1.526\pm0.036$ & 23.4/25 \\
-run\_3 & natural C foil    & 59--95   & $82.005\pm0.152$  & $1.193\pm0.174$ & 39.1/32 \\
+run\_1 & Au film           & 296--330 & $311.827\pm0.039$ & $1.000\pm0.030$ & 37.4/30 \\
+run\_2 & natural Cu film   & 225--270 & $262.487\pm0.040$ & $1.536\pm0.034$ & 39.4/41 \\
+run\_3 & natural C foil    & 50--100  & $82.069\pm0.147$  & $1.215\pm0.172$ & 59.8/46 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -239,9 +239,9 @@ The edges are located to 0.04~channel for the Au and Cu films and to 0.15~channe
 
 The three edges give the energy calibration of Fig.~\ref{fig:cal} and Table~\ref{tab:cal}, with $E_0=2.2$~MeV and $\theta=168^\circ$:
 \begin{equation*}
-g = 6.4059\pm0.0041~\text{keV/channel},\qquad b = 32.5\pm1.2~\text{keV},
+g = 6.4074\pm0.0039~\text{keV/channel},\qquad b = 32.2\pm1.1~\text{keV},
 \end{equation*}
-with a correlation of $-0.99$ between $g$ and $b$, and $\chi^2=0.3$ for 1 degree of freedom: the three standards lie on a straight line within their statistical uncertainties, with residuals below 0.3~keV. With the calibration, the resolutions of Table~\ref{tab:exp1} correspond to $\sigma=6$--$10$~keV (FWHM 15--23~keV).
+with a correlation of $-0.99$ between $g$ and $b$, and $\chi^2=0.9$ for 1 degree of freedom: the three standards lie on a straight line within their statistical uncertainties, with residuals below 0.5~keV. With the calibration, the resolutions of Table~\ref{tab:exp1} correspond to $\sigma=6$--$10$~keV (FWHM 15--23~keV).
 
 \begin{table}[H]
 \centering\small
@@ -251,9 +251,9 @@ with a correlation of $-0.99$ between $g$ and $b$, and $\chi^2=0.3$ for 1 degree
 \toprule
 Run & Target & $m_2$ (u) & $K$ & $KE_0$ (keV) & Residual (keV) & $g\sigma$ (keV) \\
 \midrule
-run\_1 & Au (library id 1)      & 196.9666 & 0.92274 & 2030.03 & $-0.07\pm0.26$ & $6.33\pm0.19$ \\
-run\_2 & natural Cu (id 3)      & 63.5460  & 0.77917 & 1714.17 & $+0.10\pm0.28$ & $9.78\pm0.23$ \\
-run\_3 & natural C (id 4)       & 12.0000  & 0.25343 & 557.54  & $-0.26\pm0.97$ & $7.64\pm1.12$ \\
+run\_1 & Au (library id 1)      & 196.9666 & 0.92274 & 2030.03 & $-0.12\pm0.25$ & $6.41\pm0.19$ \\
+run\_2 & natural Cu (id 3)      & 63.5460  & 0.77917 & 1714.17 & $+0.16\pm0.26$ & $9.84\pm0.22$ \\
+run\_3 & natural C (id 4)       & 12.0000  & 0.25343 & 557.54  & $-0.46\pm0.94$ & $7.79\pm1.10$ \\
 \bottomrule
 \end{tabular}
 \end{table}

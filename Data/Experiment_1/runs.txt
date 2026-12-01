@@ -22,6 +22,6 @@
 #   run_2  natural Cu film on a light substrate
 #   run_3  self-supporting natural C foil (transmission target)
 
-run_1.txt   298  319   0  350   target=1
-run_2.txt   240  269   0  350   target=3
-run_3.txt    59   95   0  350   target=4
+run_1.txt   296  330   0  350   target=1
+run_2.txt   225  270   0  350   target=3
+run_3.txt    50  100   0  350   target=4

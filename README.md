@@ -94,7 +94,7 @@ residual is the shift of its edge), but not used in the line fit.
 ```bash
 python rbs_analysis.py                    # every Data/<experiment>/runs.txt
 python rbs_analysis.py --runs Data/Experiment_2/runs.txt
-python rbs_analysis.py Data/Experiment_1/run_1.txt --window 298 319
+python rbs_analysis.py Data/Experiment_1/run_1.txt --window 296 330
 python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
 python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto
 python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
@@ -110,7 +110,7 @@ interactive windows. Plot sizes: `FONT_SIZE`, `LABEL_SIZE`, `FIGSIZE`, `DATA_STY
 ```python
 import rbs_analysis as rbs
 spec = rbs.load_spectrum("Data/Experiment_1/run_1.txt")
-result = rbs.fit_cliff(spec, window=(298, 319))
+result = rbs.fit_cliff(spec, window=(296, 330))
 rbs.plot_cliff_fit(spec, result)
 ```
 
@@ -118,8 +118,8 @@ rbs.plot_cliff_fit(spec, result)
 
 * **Experiment_1**: energy-calibration standards, 2.2 MeV ⁴He, detector at 168°, 1024 channels.
   run_1 Au film and run_2 natural Cu film on a light substrate, run_3 self-supporting natural C
-  foil (transmission target). Energy calibration: gain 6.406 keV/ch, offset 32.5 keV,
-  χ² = 0.3 for 1 degree of freedom.
+  foil (transmission target). Energy calibration: gain 6.407 keV/ch, offset 32.2 keV,
+  χ² = 0.9 for 1 degree of freedom.
 * **Experiment_2**: self-supporting Au foil (run008) from a 16-bit digitizer, in three formats:
   `run008.txt` (8192 channels), `run008_histos.root` (TH1, one bin per ADC unit) and
   `run008_raw.root` (event-by-event tree). With the binning in `runs.txt` the text file and the

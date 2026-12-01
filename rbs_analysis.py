@@ -29,7 +29,7 @@ Docs/RBS_cliff_fit_method.pdf.
 Usage
 -----
     python rbs_analysis.py                     # every Data/<experiment>/runs.txt
-    python rbs_analysis.py Data/Experiment_1/run_1.txt --window 298 319
+    python rbs_analysis.py Data/Experiment_1/run_1.txt --window 296 330
     python rbs_analysis.py Data/Experiment_1/run_*.txt --auto --xlim 0 350
     python rbs_analysis.py "spectrum.root:dir/hist" --rebin 8 --auto        # ROOT TH1
     python rbs_analysis.py "events.root:tree/branch[4]" --nbins 8192 --range 0 30000 --auto
@@ -38,7 +38,7 @@ Usage
 Or from python / a notebook:
     import rbs_analysis as rbs
     spec = rbs.load_spectrum("Data/Experiment_1/run_1.txt")
-    result = rbs.fit_cliff(spec, window=(298, 319))
+    result = rbs.fit_cliff(spec, window=(296, 330))
     rbs.plot_cliff_fit(spec, result)
 """
 
