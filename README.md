@@ -8,11 +8,16 @@ positions are the input to an energy calibration (write-up, Section 6).
 |---|---|
 | `rbs_analysis.py` | the program: read spectra, plot them, fit the edge |
 | `Data/<experiment>/` | spectra and the run list `runs.txt` of one experiment |
-| `Plots/<experiment>/` | `<run>.png` (spectrum) and `<run>_fitted.png` (fit) |
-| `Outputs/<experiment>/` | `cliff_fit_results.csv` (every number), `cliff_fit_summary.txt` (readable table) |
+| `Plots/<experiment>/` | `<run>.png` (spectrum) and `<run>_fitted.png` (fit); created when you run |
+| `Outputs/<experiment>/` | `cliff_fit_results.csv` (every number), `cliff_fit_summary.txt` (readable table); created when you run |
 | `Docs/` | write-up `RBS_cliff_fit_method.pdf`, its source, `rbs.zip` for Overleaf, build scripts |
 
 ## Installation
+
+You need git (Mac: type `git` in Terminal and accept the offer to install the Command Line
+Tools, or run `xcode-select --install`; Windows: Git for Windows from git-scm.com; Linux:
+your package manager) and Python 3. Without git, use **Code > Download ZIP** on the GitHub
+page instead of `git clone` (you then download again to update).
 
 ```bash
 git clone https://github.com/JosephDerkin/RBS-Analysis.git
@@ -20,6 +25,11 @@ cd RBS-Analysis
 pip install numpy scipy matplotlib uproot     # uproot only for ROOT files
 python rbs_analysis.py                        # runs the example data
 ```
+
+Update later with `git pull` inside the folder. `Plots/` and `Outputs/` are not tracked by git,
+so running the program never conflicts with an update; compare your example results with the
+tables in the write-up. To keep your own changes on GitHub, fork the repository and clone your
+fork; suggestions back are welcome as pull requests or issues.
 
 ## Input
 
