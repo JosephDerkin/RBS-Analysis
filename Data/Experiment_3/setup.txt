@@ -5,3 +5,4 @@
 beam   = 4He       # name from mass_library.txt [beams], or m1 in u
 energy = 1.987     # beam energy E0 in MeV
 angle  = 136       # scattering angle in degrees
+tilt   = 0         # target tilt: beam to target normal, degrees (empty: 0)

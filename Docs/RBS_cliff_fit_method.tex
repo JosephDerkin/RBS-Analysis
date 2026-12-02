@@ -24,7 +24,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, which will follow the method of Sargood for a target layer on a thick (stopping) backing. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on two example data sets: three calibration standards (Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.407~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each.
+\noindent In Rutherford backscattering (RBS), every element at the surface of a target produces a high-energy edge in the spectrum at the energy $KE_0$, fixed by the kinematics of elastic scattering. We describe how this edge appears for the common target types: thick (stopping) targets, thin films on a substrate, and self-supporting (transmission) foils. We model the edge as a step with a linearly sloped plateau, folded with a Gaussian detector response, and give the resulting closed-form ``cliff function''. A fit of this function gives the edge position $x_0$ and the energy resolution $\sigma$. Because $KE_0$ is known for each element, every fitted edge is one point of an energy calibration of the detector, which is the main purpose of the fit; a weighted straight-line fit to the edges of several targets gives the gain and offset. The calibration is the first step towards target thicknesses from the energy loss in the target, following the method of Sargood for a target layer on a thick (stopping) backing; a draft of this step, with SRIM-2013 stopping powers, is included. The method is implemented in the Python program \code{rbs\_analysis.py}, which reads histogram text files and ROOT files (histograms or event-by-event data) and takes the beam and target masses from an editable mass library. It is demonstrated on three example data sets: three calibration standards (Au, Cu and C) measured with 2.2~MeV $^4$He at $168^\circ$, which give a gain of 6.407~keV/channel, and a self-supporting Au foil from a second experiment, whose spectrum is supplied in three file formats and gives the same edge in each, and a $^{13}$C layer on a thick Ta backing whose thickness follows from the shift of the Ta edge.
 \end{abstract}
 
 \section{Introduction}
@@ -33,7 +33,7 @@ In Rutherford backscattering spectrometry a beam of light ions scatters elastica
 
 This note describes the shape of RBS spectra for the target types met in practice (Section~\ref{sec:spectra}), the function used to fit the edges (Section~\ref{sec:function}), the meaning of the fitted parameters (Section~\ref{sec:parameters}), the fit procedure and input data in \code{rbs\_analysis.py} (Section~\ref{sec:procedure}), and the use of the fitted edges for an energy calibration (Section~\ref{sec:calibration}). Section~\ref{sec:examples} applies the method to the example spectra.
 
-The edge fit and the energy calibration apply to any target type. The program is aimed, however, at the targets used in nuclear-reaction measurements: a target layer on a thick (stopping) backing. The thickness analysis that will be added next assumes this geometry and follows Sargood~\cite{sargood}.
+The edge fit and the energy calibration apply to any target type. The program is aimed, however, at the targets used in nuclear-reaction measurements: a target layer on a thick (stopping) backing. The thickness analysis (Section~\ref{sec:thickness}, a draft) assumes this geometry and follows Sargood~\cite{sargood}.
 
 \section{RBS Spectra}
 \label{sec:spectra}
@@ -80,7 +80,7 @@ A self-supporting foil has no substrate. Most of the beam passes through the foi
 
 \subsection{Towards thickness measurements}
 
-Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. For a target of practical thickness the surface-energy approximation of Eq.~\eqref{eq:dE} is not sufficient: the stopping power changes as the beam slows down in the layer, on the way in and on the way out, and the energy loss has to be integrated through the layer with tabulated stopping powers, for example from SRIM~\cite{srim}. This procedure, following Section~6.2.2 of Sargood~\cite{sargood} for a target layer on a thick backing, is the next addition to the program, together with an example data set. The calibrated edge positions determined here are its starting point.
+Equation~\eqref{eq:dE} shows that the thickness of a layer follows from an energy width: the width of a film or foil peak, or the shift of a substrate edge. This requires the spectrum in energy units, that is, an energy calibration (Section~\ref{sec:calibration}), together with the stopping powers of the layer material. For a target of practical thickness the surface-energy approximation of Eq.~\eqref{eq:dE} is not sufficient: the stopping power changes as the beam slows down in the layer, on the way in and on the way out, and the energy loss has to be integrated through the layer with tabulated stopping powers, for example from SRIM~\cite{srim}. This procedure, following Section~6.2.2 of Sargood~\cite{sargood} for a target layer on a thick backing, is described in Section~\ref{sec:thickness}; the calibrated edge positions determined here are its starting point.
 
 \section{Fit Function}
 \label{sec:function}
@@ -203,10 +203,27 @@ When the program runs in a terminal and an experiment has no \code{setup.txt}, i
 
 The calibrated spectrum is the input to the thickness determination of Section~\ref{sec:spectra}. The standards of Experiment~1 (Au, Cu and C) span most of the spectrum, from the light C edge near channel 80 to the heavy Au edge near channel 310, which fixes both the gain and the offset (Section~\ref{sec:examples}).
 
+\section{Layer Thickness (draft)}
+\label{sec:thickness}
+
+\paragraph{Principle.} For a layer on a thick backing the program uses the backing edge (Section~\ref{sec:spectra}, light film on a heavy substrate). Particles that reach the backing have lost energy in the layer, and lose more on the way out, so the backing edge of the covered sample lies below that of the bare backing. This shift $\Delta E$ is measured relative to a blank (the bare backing, measured under the same conditions), so that both edges carry the same energy calibration and its offset cancels. Without a blank the shift is taken relative to $K_\mathrm{b}E_0$ of the backing.
+
+\paragraph{Energy loss.} With $\theta_1$ and $\theta_2$ the angles of the incoming and outgoing paths to the target normal, a particle entering the layer with $E_0$ reaches the backing with
+\begin{equation}
+E_1 = E_0 - \int_0^{Nt} \frac{\varepsilon(E)}{\cos\theta_1}\,d(Nt'),
+\end{equation}
+is scattered to $K_\mathrm{b}E_1$, and leaves the layer with $E_2$, obtained by the same integral along the outgoing path with $1/\cos\theta_2$. The shift is $\Delta E=K_\mathrm{b}E_0-E_2$. The program integrates both paths numerically (fourth-order Runge--Kutta, 200 steps per path) with the energy-dependent stopping cross section $\varepsilon(E)$ and solves $\Delta E(Nt)=\Delta E_\mathrm{measured}$ for the areal density $Nt$. No approximation is made for the energy dependence of $\varepsilon$; for a thin layer the result reduces to the surface-energy approximation, Eq.~\eqref{eq:dE}, which is reported alongside as a check. The geometry assumes beam, detector and target normal in one plane: $\theta_1$ is the target tilt and $\theta_2=180^\circ-\theta-\theta_1$.
+
+\paragraph{Stopping powers.} Stopping cross sections are taken from SRIM-2013~\cite{srim}: the program contains the SRIM-2013 proton stopping tables for all elements (\code{stopping\_library.txt}) and scales them to $^4$He at the same velocity with the helium effective charge of Ziegler, Biersack and Littmark~\cite{zbl}, the method used by SRIM itself. For compounds Bragg additivity is used. For $^4$He in carbon the scaled values reproduce the familiar stopping curve (about 40~eV/($10^{15}$~atoms/cm$^2$) near the maximum, 27.5 at 2~MeV). For a heavy element the scaling underestimates the stopping at low energy (for Ta by 4\% at 1.6~MeV and 11\% at 0.4~MeV, compared with measured values); this does not affect the layer thickness, which depends only on the stopping in the layer. An uncertainty of 5\% is assigned to the stopping powers and quoted separately from the statistical uncertainty of $\Delta E$; it enters $Nt$ in full.
+
+\paragraph{Input.} A sample run is marked \code{role=thickness}, its backing edge by \code{target=}, its layer by \code{layer=} (a composition such as \code{13C} or \code{Ta2O5}; the mass number of an isotope is used for the areal mass), and its blank by \code{blank=}\textit{name}. The target tilt is the entry \code{tilt} of \code{setup.txt} (default $0^\circ$). The results are written to \code{Outputs/<experiment>/thickness.txt}.
+
+\paragraph{Energy calibration from an alpha source.} When no calibration standards were measured, an experiment can be calibrated from the peaks of an alpha source measured with the same detector and electronics settings: a file \code{sources.txt} in the experiment folder lists the alpha lines and the peaks to fit, and the program then uses it instead of target edges. Each peak is fitted with Gaussians with a low-energy exponential tail; a source with several lines ($^{241}$Am) is fitted as one group with fixed spacings and intensities. Such a calibration fixes the gain well but extrapolates the offset from 3--5.5~MeV down to the RBS energies; this does not matter for a shift measured against a blank.
+
 \section{Example Spectra}
 \label{sec:examples}
 
-Two example data sets are included with the program, in \code{Data/Experiment\_1/} and \code{Data/Experiment\_2/}.
+Three example data sets are included with the program, in \code{Data/Experiment\_1/}, \code{Data/Experiment\_2/} and \code{Data/Experiment\_3/}.
 
 \subsection{Experiment 1: calibration standards}
 
@@ -306,12 +323,17 @@ Input & Window & $x_0$ & $\sigma$ & $\chi^2/\mathrm{ndf}$ \\
 \label{fig:run008}
 \end{figure}
 
+\subsection{Experiment 3: $^{13}$C layer on a thick Ta backing (draft)}
+
+A thin $^{13}$C layer on a thick Ta backing (run33) and the blank Ta backing (run35), measured with 1987~keV $^4$He at $\theta=136^\circ$ (normal incidence, $\theta_2=44^\circ$), event by event with a 15-bit digitizer. No calibration standards were measured; the energy scale comes from a mixed $^{148}$Gd + $^{241}$Am alpha source (run36): gain $1.4490\pm0.0037$~keV per digitizer unit, offset $44\pm12$~keV. The blank Ta edge lies at $K_\mathrm{Ta}E_0$ within $-4\pm7$~keV, which checks the calibration and the beam energy together. The Ta edge of the covered sample lies $\Delta E=37.8\pm0.8$~keV below that of the blank, which gives $Nt=576\pm13\,(\mathrm{stat.})\pm29\,(\mathrm{stop.})\times10^{15}$~atoms/cm$^2$ of $^{13}$C, or $12.4\pm0.3\pm0.6~\mu$g/cm$^2$; the surface-energy approximation differs by 0.5\%.
+
 \begin{thebibliography}{9}
 \bibitem{chu} W.-K. Chu, J. W. Mayer and M.-A. Nicolet, \emph{Backscattering Spectrometry} (Academic Press, New York, 1978).
 \bibitem{simnra} M. Mayer, \emph{SIMNRA User's Guide}, Max-Planck-Institut f\"ur Plasmaphysik, Garching.
 \bibitem{ame2020} M. Wang, W. J. Huang, F. G. Kondev, G. Audi and S. Naimi, \emph{The AME 2020 atomic mass evaluation (II)}, Chin. Phys. C \textbf{45}, 030003 (2021).
 \bibitem{iupac} IUPAC Commission on Isotopic Abundances and Atomic Weights, \emph{Isotopic compositions of the elements}, ciaaw.org.
 \bibitem{srim} J. F. Ziegler, M. D. Ziegler and J. P. Biersack, \emph{SRIM -- The stopping and range of ions in matter (2010)}, Nucl. Instrum. Methods B \textbf{268}, 1818 (2010).
+\bibitem{zbl} J. F. Ziegler, J. P. Biersack and U. Littmark, \emph{The Stopping and Range of Ions in Solids} (Pergamon, New York, 1985).
 \bibitem{sargood} D. G. Sargood, \emph{Charged particle reaction cross sections and nucleosynthesis}, Phys. Rep. \textbf{93}, 61 (1982), \href{https://doi.org/10.1016/0370-1573(82)90079-5}{doi:10.1016/0370-1573(82)90079-5}.
 \end{thebibliography}
 

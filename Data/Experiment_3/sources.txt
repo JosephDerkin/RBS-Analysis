@@ -1,0 +1,25 @@
+# Alpha-source peaks for the energy calibration of this experiment. When this file
+# exists, rbs_analysis.py calibrates from these peaks (source_calibration.py)
+# instead of from target edges. Lines starting with # are comments.
+#
+# [lines]    source   energy_keV   intensity_%
+#            The first line of a source is the one its fitted position refers to;
+#            the others are fitted with it at fixed energy spacings and intensities.
+# [sources]  file   fit_low fit_high   [plot_low plot_high]   [options]   (as runs.txt)
+#            options: source=NAME (from [lines], required), bins=N range=LOW:HIGH,
+#                     rebin=N, label="..." (plot title; LaTeX allowed)
+#
+# Fit windows and plot ranges are in the x units of the spectrum (digitizer units);
+# the plot is drawn in keV.
+
+[lines]
+# source   E (keV)    I (%)     ENSDF / DDEP recommended values
+148Gd      3182.69    100.0
+241Am      5485.56     84.8
+241Am      5442.80     13.1
+241Am      5388.23      1.66
+
+[sources]
+# file                                  fit window    plot range    options
+calibration/run36.root:Data_R/Energy    2085 2205     2060 2235     bins=16384 range=0:32768   source=148Gd   label="$^{148}$Gd"
+calibration/run36.root:Data_R/Energy    3635 3805     3610 3830     bins=16384 range=0:32768   source=241Am   label="$^{241}$Am"

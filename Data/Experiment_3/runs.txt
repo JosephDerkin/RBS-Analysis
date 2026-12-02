@@ -2,17 +2,16 @@
 #
 # Experiment 3: thin 13C layer on a thick Ta substrate (thickness measurement).
 # 4He, 1987 keV, detector at 136 degrees (setup.txt).
-#   calibration/   run36.root: mixed 148Gd + 241Am alpha source
+#   calibration/   run36.root: mixed 148Gd + 241Am alpha source (sources.txt)
 #   samples/       run33.root: 13C on thick Ta; run35.root: blank Ta substrate
 #                  (reference for the Ta-edge shift)              role=thickness
 # All files are event-by-event ROOT files: tree Data_R, branch Energy
 # (digitizer units, 0-32767), binned here 8 units per bin; x in digitizer units.
 #
-# No calibration standards were measured, so rbs_analysis.py cannot calibrate this
-# experiment from edges. The energy scale comes from the alpha source instead, with
-# the side script calibration/source_calibration.py and its run list
-# calibration/source_calibration.txt (peak fits, not part of rbs_analysis.py).
-# Here the samples' Ta edges are only fitted.
+# No calibration standards were measured: the energy scale comes from the alpha
+# source, set up in sources.txt (rbs_analysis.py uses it automatically).
+# Thickness: run33 carries the layer (layer=13C), run35 is its blank; the shift of
+# the Ta edge (target=2) of run33 below that of run35 gives the 13C areal density.
 
-samples/run33.root:Data_R/Energy   1060 1300   0 1600   bins=4096 range=0:32768   role=thickness
-samples/run35.root:Data_R/Energy   1084 1308   0 1600   bins=4096 range=0:32768   role=thickness
+samples/run33.root:Data_R/Energy   1060 1300   0 1600   bins=4096 range=0:32768   role=thickness   target=2   layer=13C   blank=run35
+samples/run35.root:Data_R/Energy   1084 1308   0 1600   bins=4096 range=0:32768   role=thickness   target=2

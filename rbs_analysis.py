@@ -22,12 +22,19 @@ rbs_analysis.py -- general-purpose Rutherford Backscattering (RBS) spectrum tool
    (Plots/energy_calibration.png, Outputs/energy_calibration.txt/.csv).
    Missing information is asked for in the terminal; without it the
    calibration is skipped with a message saying what is missing.
+   An experiment folder with a sources.txt is calibrated instead from
+   alpha-source peaks (source_calibration.py, called from here).
 6. Run roles: every run in runs.txt is a calibration run (role=calibration,
    the default) or a sample run (role=thickness). Sample runs are fitted and
-   plotted like any other but never enter the energy calibration; they are
-   the input of the thickness determination (to come). Within an experiment
-   folder, calibration runs are kept in calibration/ and sample runs in
-   samples/.
+   plotted like any other but never enter the energy calibration. Within an
+   experiment folder, calibration runs are kept in calibration/ and sample
+   runs in samples/.
+7. Layer thickness (draft): for a thickness run with layer=<composition>, the
+   shift of the backing edge below that of its blank run (blank=<name>), or
+   below K*E0, is converted into the areal density of the layer by
+   integrating the energy loss on the way in and out (stopping powers:
+   stopping.py, SRIM-2013 protons scaled to 4He). Results:
+   Outputs/<experiment>/thickness.txt.
 
 The fit function and the meaning of every reported number are described in
 Docs/RBS_cliff_fit_method.pdf.
@@ -60,6 +67,9 @@ from pathlib import Path
 import numpy as np
 from scipy import optimize
 from scipy.special import erf
+
+import source_calibration
+import stopping
 
 # Folder layout, relative to the folder that holds this script.
 RBS_DIR = Path(__file__).resolve().parent
@@ -751,7 +761,7 @@ def read_setup(path):
     path = Path(path)
     if not path.exists():
         return None
-    setup = {"beam": DEFAULT_BEAM, "energy": None, "angle": None}
+    setup = {"beam": DEFAULT_BEAM, "energy": None, "angle": None, "tilt": None}
     with open(path) as handle:
         for number, line in enumerate(handle, 1):
             text = line.split("#", 1)[0].strip()
@@ -759,7 +769,8 @@ def read_setup(path):
                 continue
             key, _, value = (part.strip() for part in text.partition("="))
             if key not in setup or not _:
-                raise ValueError(f"{path}, line {number}: {line.strip()!r}: expected beam/energy/angle = value")
+                raise ValueError(f"{path}, line {number}: {line.strip()!r}: "
+                                 "expected beam/energy/angle/tilt = value")
             if key == "beam":
                 setup["beam"] = value or DEFAULT_BEAM
             else:
@@ -778,7 +789,9 @@ def write_setup(path, setup):
             "# empty if it is not known: the calibration is then skipped.\n"
             f"beam   = {setup['beam']:<10}# name from mass_library.txt [beams], or m1 in u\n"
             f"energy = {show(setup['energy']):<10}# beam energy E0 in MeV\n"
-            f"angle  = {show(setup['angle']):<10}# scattering angle in degrees\n")
+            f"angle  = {show(setup['angle']):<10}# scattering angle in degrees\n"
+            f"tilt   = {show(setup.get('tilt')):<10}# target tilt: beam to target normal, degrees "
+            "(empty: 0)\n")
 
 
 def beam_mass(beam, library):
@@ -843,6 +856,7 @@ def ask_setup(path, library):
         "beam": _ask("  beam", current["beam"], check_beam) or DEFAULT_BEAM,
         "energy": _ask("  beam energy E0 (MeV)", current["energy"], positive),
         "angle": _ask("  scattering angle (degrees)", current["angle"], positive),
+        "tilt": current.get("tilt"),
     }
     write_setup(path, setup)
     print(f"  saved in {_relative(path)}")
@@ -1125,9 +1139,163 @@ def plot_energy_calibration(cal, title, plot_dir=PLOT_DIR, show=False):
 
 
 # =============================================================================
+# 7b. Layer thickness from the backing-edge shift (draft)
+# =============================================================================
+# Relative uncertainty assigned to the stopping powers (SRIM-type, 4He in light
+# elements); it enters the areal density in full and is quoted separately.
+STOPPING_UNCERTAINTY = 0.05
+INTEGRATION_STEPS = 200
+U_TO_UG = 1.66053907e-18        # 1 u in micrograms
+
+
+def _slow_down(energy, composition, areal_density, cos_angle, steps=INTEGRATION_STEPS):
+    """
+    Energy (keV) after a path through areal_density (1e15 molecules/cm^2,
+    measured along the target normal) at an angle with cos_angle to the normal:
+    dE/dt = -S(E)/cos_angle, integrated with fourth-order Runge-Kutta.
+    """
+    h = areal_density / cos_angle / steps
+
+    def rate(e):
+        return -1e-3 * float(stopping.stopping(composition, max(e, 1.0)))   # eV -> keV
+    e = float(energy)
+    for _ in range(steps):
+        k1 = rate(e)
+        k2 = rate(e + 0.5 * h * k1)
+        k3 = rate(e + 0.5 * h * k2)
+        k4 = rate(e + h * k3)
+        e += h * (k1 + 2 * k2 + 2 * k3 + k4) / 6.0
+    return e
+
+
+def backing_edge_energy(e0, k_backing, composition, areal_density, cos_in, cos_out):
+    """
+    Energy of particles scattered from the backing just below a layer of
+    areal_density: slowed down on the way in (E1), scattered (K*E1), slowed
+    down on the way out.
+    """
+    e1 = _slow_down(e0, composition, areal_density, cos_in)
+    return _slow_down(k_backing * e1, composition, areal_density, cos_out)
+
+
+def areal_density_from_shift(delta_e, e0, k_backing, composition, cos_in, cos_out):
+    """Areal density (1e15/cm^2) whose backing-edge shift K*E0 - E_edge equals delta_e."""
+    def shift(nt):
+        return k_backing * e0 - backing_edge_energy(e0, k_backing, composition, nt,
+                                                    cos_in, cos_out)
+    if delta_e <= 0:
+        return 0.0
+    high = 10.0
+    while shift(high) < delta_e:
+        high *= 2.0
+        if high > 1e7:
+            raise ValueError("shift larger than the beam can lose in this layer")
+    return optimize.brentq(lambda nt: shift(nt) - delta_e, 0.0, high, xtol=1e-6)
+
+
+def layer_thickness(rows, cal, setup, library, output_dir):
+    """
+    Thickness of the layer on each thickness run with layer=<composition>.
+
+    The backing edge of a covered sample lies below that of the bare backing
+    by the energy the particles lose in the layer on the way in and on the way
+    out. That shift is taken relative to the blank run (blank=<name>, both
+    edges in the same calibration, so the offset cancels), or else relative to
+    K*E0 of the backing (target=). The areal density N*t follows by
+    integrating dE/d(Nt) = -S(E)/cos(angle) along both paths (exact for a
+    uniform layer, no approximation for the energy dependence of S); the
+    surface-energy approximation N*t = dE/[S]_0 with
+    [S]_0 = K*S(E0)/cos(t1) + S(K*E0)/cos(t2) is given for comparison.
+    Geometry: incidence angle t1 = tilt, exit angle t2 = 180 - angle - tilt
+    (beam, detector and target normal in one plane).
+    """
+    todo = [r for r in rows if r.get("role") == "thickness" and r.get("layer")]
+    if not todo:
+        return None
+    print("Layer thickness (draft):")
+    if setup is None or setup["energy"] is None or setup["angle"] is None:
+        print("   beam energy and angle needed in setup.txt -> skipped\n")
+        return None
+    by_name = {r["name"]: r for r in rows}
+    m1 = beam_mass(setup["beam"], library)
+    e0 = setup["energy"] * 1000.0
+    tilt = setup.get("tilt") or 0.0
+    theta1, theta2 = tilt, 180.0 - setup["angle"] - tilt
+    cos_in, cos_out = math.cos(math.radians(theta1)), math.cos(math.radians(theta2))
+    gain, gain_err = cal["gain"], cal["gain_err"]
+    lines = [f"Layer thickness from the backing-edge shift  --  {_provenance()}",
+             f"Beam {setup['beam']}, E0 = {e0:g} keV, scattering angle {setup['angle']:g} deg, "
+             f"tilt {tilt:g} deg: incidence {theta1:g} deg, exit {theta2:g} deg to the normal.",
+             f"Energy calibration: {cal.get('method', 'target edges')}, gain {gain:.5f} keV/ch.",
+             f"Stopping: {stopping.LIBRARY.name} (SRIM-2013 protons, ZBL 4He scaling); "
+             f"{100 * STOPPING_UNCERTAINTY:g}% assigned, quoted as 'stop.'.", ""]
+    results = []
+    for r in todo:
+        info = r.get("target_info") or run_target(r, library)
+        if info is None:
+            print(f"   {r['name']}: no target= for the backing edge -> skipped")
+            continue
+        k = kinematic_factor(m1, info["mass"], setup["angle"])
+        x, sx = r["x0_ch"], r["x0_err_ch"]
+        blank = by_name.get(r.get("blank")) if r.get("blank") else None
+        if r.get("blank") and blank is None:
+            print(f"   {r['name']}: blank run {r['blank']!r} not found -> skipped")
+            continue
+        if blank is not None:
+            xb, sxb = blank["x0_ch"], blank["x0_err_ch"]
+            delta = gain * (xb - x)
+            delta_err = math.hypot(gain * math.hypot(sx, sxb), gain_err * (xb - x))
+            reference = f"blank {blank['name']}"
+            e_blank, e_blank_err = source_calibration.to_energy(cal, xb, sxb)
+            lines.append(f"{blank['name']} (blank): edge {e_blank:.1f} ± {e_blank_err:.1f} keV, "
+                         f"K*E0 - E = {k * e0 - e_blank:+.1f} ± {e_blank_err:.1f} keV "
+                         "(checks calibration and beam energy)")
+        else:
+            e_edge, e_edge_err = source_calibration.to_energy(cal, x, sx)
+            delta, delta_err = k * e0 - e_edge, e_edge_err
+            reference = f"K*E0 of {info['label']}"
+        comp = stopping.parse_composition(r["layer"])
+        mass = stopping.layer_mass(r["layer"])
+        nt = areal_density_from_shift(delta, e0, k, comp, cos_in, cos_out)
+        # statistical error through the slope d(Nt)/d(dE)
+        step = max(delta_err, 0.1)
+        slope = (areal_density_from_shift(delta + step, e0, k, comp, cos_in, cos_out) - nt) / step
+        nt_stat = abs(slope) * delta_err
+        nt_stop = STOPPING_UNCERTAINTY * nt
+        eps0 = (k * float(stopping.stopping(comp, e0)) / cos_in
+                + float(stopping.stopping(comp, k * e0)) / cos_out)
+        nt_surface = 1e3 * delta / eps0                 # keV / (eV per 1e15 cm^-2)
+        ug = nt * mass * U_TO_UG * 1e15
+        result = {"name": r["name"], "layer": r["layer"], "reference": reference,
+                  "delta_keV": delta, "delta_err_keV": delta_err,
+                  "areal_density_1e15": nt, "stat_1e15": nt_stat, "stop_1e15": nt_stop,
+                  "surface_approx_1e15": nt_surface, "ug_per_cm2": ug,
+                  "ug_stat": ug * nt_stat / nt if nt else 0.0,
+                  "ug_stop": ug * STOPPING_UNCERTAINTY}
+        results.append(result)
+        lines += [
+            f"{r['name']}: layer {r['layer']} on {info['label']}, shift relative to {reference}: "
+            f"dE = {delta:.2f} ± {delta_err:.2f} keV",
+            f"   N*t = {nt:.1f} ± {nt_stat:.1f} (stat.) ± {nt_stop:.1f} (stop.) x 1e15 /cm^2"
+            f"  = {ug:.2f} ± {result['ug_stat']:.2f} ± {result['ug_stop']:.2f} ug/cm^2 "
+            f"(mass {mass:g} u)",
+            f"   surface-energy approximation: [S]0 = {eps0:.1f} eV/1e15 cm^-2, "
+            f"N*t = {nt_surface:.1f} x 1e15 /cm^2 ({100 * (nt_surface / nt - 1):+.1f}%)"]
+        print(f"   {r['name']}: dE = {delta:.2f} ± {delta_err:.2f} keV ({reference}) -> "
+              f"N*t = {nt:.1f} ± {nt_stat:.1f} ± {nt_stop:.1f} x 1e15 /cm^2 = {ug:.2f} ug/cm^2")
+    if results:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        path = output_dir / "thickness.txt"
+        path.write_text("\n".join(lines) + "\n")
+        print(f"   {_relative(path)}\n")
+    return results
+
+
+# =============================================================================
 # 8. Run list and command line
 # =============================================================================
-RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass", "calibrate", "role")
+RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass", "calibrate", "role",
+               "layer", "blank")
 RUN_ROLES = ("calibration", "thickness")  # role=; calibration is the default
 
 
@@ -1141,7 +1309,8 @@ def read_run_list(path):
     (mass_library.txt) or mass=<m2 in u>, and calibrate=no for a run that is
     shown as a cross-check but left out of the calibration fit. role= is
     calibration (default) or thickness: a thickness (sample) run is fitted
-    and plotted but never used in the energy calibration.
+    and plotted but never used in the energy calibration. For the thickness:
+    layer=<composition> (e.g. 13C, Ta2O5) and blank=<name of the blank run>.
     """
     path = Path(path)
     runs = []
@@ -1178,6 +1347,7 @@ def read_run_list(path):
                     "run_list": path, "line": number,
                     "target": options.get("target"), "mass": options.get("mass"),
                     "calibrate": calibrate == "yes", "role": role,
+                    "layer": options.get("layer"), "blank": options.get("blank"),
                     "window": window, "xlim": xlim,
                     "name": options.get("name"),
                     "rebin": int(options.get("rebin", 1)),
@@ -1264,6 +1434,7 @@ def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds, library=None):
         row["target"] = row["target_info"]["label"] if row["target_info"] else ""
         row["calibrate"] = run.get("calibrate", True)
         row["role"] = run.get("role", "calibration")
+        row["layer"], row["blank"] = run.get("layer"), run.get("blank")
         rows.append(row)
         plot_cliff_fit(spec, result, show=args.show, plot_dir=plot_dir)
         p, e = result["params"], result["errors"]
@@ -1326,10 +1497,19 @@ def main(argv=None):
         print(f"=== {run_list}")
         exp_rows = analyse_runs(runs, args, plot_dir / sub, output_dir / sub,
                                 alpha_bounds, library)
-        if library is not None and not args.no_fit:
-            energy_calibration(exp_rows, read_setup(setup_path), setup_path, library,
-                               f"{sub or 'Data'} energy calibration",
-                               plot_dir / sub, output_dir / sub, show=args.show)
+        sources_path = run_list.resolve().parent / source_calibration.SOURCES_FILE
+        cal = None
+        if args.no_fit:
+            pass
+        elif sources_path.exists():
+            cal = source_calibration.calibrate(sys.modules[__name__], sources_path,
+                                               plot_dir / sub, output_dir / sub, show=args.show)
+        elif library is not None:
+            cal = energy_calibration(exp_rows, read_setup(setup_path), setup_path, library,
+                                     f"{sub or 'Data'} energy calibration",
+                                     plot_dir / sub, output_dir / sub, show=args.show)
+        if cal is not None and library is not None:
+            layer_thickness(exp_rows, cal, read_setup(setup_path), library, output_dir / sub)
         rows += exp_rows
     return rows
 

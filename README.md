@@ -14,7 +14,9 @@ Section 6.2.2, [doi:10.1016/0370-1573(82)90079-5](https://doi.org/10.1016/0370-1
 |---|---|
 | `rbs_analysis.py` | the program: read spectra, plot them, fit the edges, energy calibration |
 | `mass_library.txt` | beam and target masses for the kinematic factor, with a call number (id) per target |
-| `Data/<experiment>/` | the run list `runs.txt` and the beam setup `setup.txt` of one experiment, with its spectra; in an experiment that has both kinds of run, `calibration/` (energy-calibration standards) and `samples/` (runs to be analysed, e.g. for thickness) |
+| `stopping.py`, `stopping_library.txt` | stopping powers for the thickness: SRIM-2013 proton tables for all elements, scaled to ⁴He (ZBL effective charge) |
+| `source_calibration.py` | helper called by `rbs_analysis.py`: energy calibration from alpha-source peaks for an experiment with a `sources.txt` |
+| `Data/<experiment>/` | the run list `runs.txt` and the beam setup `setup.txt` of one experiment (optional: `sources.txt` for an alpha-source calibration), with its spectra; in an experiment that has both kinds of run, `calibration/` (energy-calibration standards) and `samples/` (runs to be analysed, e.g. for thickness) |
 | `Plots/<experiment>/` | `<run>.png` (spectrum) and `<run>_fitted.png` (fit); created when you run |
 | `Outputs/<experiment>/` | `cliff_fit_results.csv` (every number), `cliff_fit_summary.txt` (readable table), `energy_calibration.txt/.csv`; created when you run |
 | `Docs/` | write-up `RBS_cliff_fit_method.pdf`, its source, `rbs.zip` for Overleaf, build scripts |
@@ -57,8 +59,16 @@ fork; suggestions back are welcome as pull requests or issues.
   (channels of a text file, bin centres of a TH1, recorded values of event data).
 * **Run roles**: `role=calibration` (the default) or `role=thickness`. A thickness run is a sample
   (for example a thin layer on a thick backing): it is fitted and plotted like any other run, but is
-  never used in the energy calibration and is not asked for a target. The thickness determination
-  itself is still to be written. File paths in `runs.txt` are relative to its folder, so a run in a
+  never used in the energy calibration and is not asked for a target.
+* **Layer thickness (draft)**: a thickness run with `layer=COMPOSITION` (e.g. `13C`, `Ta2O5`),
+  `target=ID` (its backing edge) and `blank=NAME` (the bare-backing run) gets the areal density of
+  its layer from the shift of the backing edge below the blank's: the energy loss is integrated
+  through the layer on the way in and out with SRIM-2013 stopping powers (`stopping.py`). Without
+  `blank=` the shift is taken from K·E0. Target tilt: `tilt` in `setup.txt` (default 0).
+  Results: `Outputs/<experiment>/thickness.txt`.
+* **Alpha-source calibration**: an experiment folder with a `sources.txt` (alpha lines and the peaks
+  to fit, with windows, plot ranges and binning) is calibrated from those peaks instead of from
+  target edges; plot `Plots/<experiment>/source_calibration.png`. File paths in `runs.txt` are relative to its folder, so a run in a
   subfolder is written `samples/run33.root:Data_R/Energy`.
 * **Beam setup** `Data/<experiment>/setup.txt`: beam (default `4He`), beam energy in MeV and
   scattering angle in degrees. Leave a value empty if it is not known.
@@ -130,14 +140,12 @@ rbs.plot_cliff_fit(spec, result)
   `run008_raw.root` (event-by-event tree). With the binning in `runs.txt` the text file and the
   tree give the identical fit. Beam energy and angle are not known and all three runs are the
   same Au edge, so this example shows the "calibration skipped" message.
-* **Experiment_3**: thin ¹³C layer on a thick Ta substrate (`samples/run33.root`) and the blank Ta
-  substrate (`samples/run35.root`), 1987 keV ⁴He, detector at 136°, for the thickness
-  determination (to come). Event-by-event CoMPASS files (tree `Data_R`, branch `Energy`). No
-  calibration standards were measured; the energy scale comes from a mixed ¹⁴⁸Gd + ²⁴¹Am alpha
-  source (`calibration/run36.root`) through the side script
-  `calibration/source_calibration.py` (peak fits; not part of `rbs_analysis.py`), whose fit windows,
-  plot ranges, binning and alpha-line energies are set in its run list `calibration/source_calibration.txt`. The Ta edge
-  of the covered sample lies 37.8 ± 0.8 keV below that of the blank.
+* **Experiment_3**: thin ¹³C layer on a thick Ta backing (`samples/run33.root`) and the blank Ta
+  backing (`samples/run35.root`), 1987 keV ⁴He, detector at 136°. Event-by-event CoMPASS files
+  (tree `Data_R`, branch `Energy`). No calibration standards were measured; `sources.txt`
+  calibrates from a mixed ¹⁴⁸Gd + ²⁴¹Am alpha source (`calibration/run36.root`). The Ta edge of the
+  covered sample lies 37.8 ± 0.8 keV below the blank's: 576 ± 13 (stat.) ± 29 (stopping)
+  × 10¹⁵ ¹³C/cm² = 12.4 µg/cm² (draft).
 
 ## Write-up and Overleaf
 
