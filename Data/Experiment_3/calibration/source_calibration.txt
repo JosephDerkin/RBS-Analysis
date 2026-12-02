@@ -1,0 +1,36 @@
+# Run list for source_calibration.py (Experiment_3 energy calibration from an
+# alpha source). Lines starting with # are comments. Three sections:
+#
+# [lines]    alpha lines of each source:   source   energy_keV   intensity_%
+#            The first line of a source is the one its fitted position refers to;
+#            the others are fitted with it at fixed energy spacings and intensities.
+#
+# [sources]  source runs, one peak (line group) per line, format as in runs.txt:
+#              file   fit_low fit_high   [plot_low plot_high]   [options]
+#            options  source=NAME (from [lines], required), bins=N range=LOW:HIGH,
+#                     rebin=N, label="..." (plot title; LaTeX allowed)
+#
+# [edges]    sample runs whose Ta edge is fitted and converted to energy, same
+#            format; options bins=, range=, rebin=, target=ID (mass_library.txt,
+#            for K*E0), label="..." (legend; LaTeX allowed)
+#
+# File paths are relative to this folder. Fit windows and plot ranges are in
+# digitizer units (the x axis of the spectrum); the plots are drawn in keV.
+# Beam, beam energy and scattering angle: ../setup.txt.
+
+[lines]
+# source   E (keV)    I (%)     ENSDF / DDEP recommended values
+148Gd      3182.69    100.0
+241Am      5485.56     84.8
+241Am      5442.80     13.1
+241Am      5388.23      1.66
+
+[sources]
+# file                       fit window    plot range    options
+run36.root:Data_R/Energy     2085 2205     2060 2235     bins=16384 range=0:32768   source=148Gd   label="$^{148}$Gd"
+run36.root:Data_R/Energy     3635 3805     3610 3830     bins=16384 range=0:32768   source=241Am   label="$^{241}$Am"
+
+[edges]
+# file                              fit window    plot range    options
+../samples/run33.root:Data_R/Energy    1060 1300     1020 1400     bins=4096 range=0:32768   target=2   label="$^{13}$C on Ta (run33)"
+../samples/run35.root:Data_R/Energy    1084 1308     1020 1400     bins=4096 range=0:32768   target=2   label="Blank Ta (run35)"

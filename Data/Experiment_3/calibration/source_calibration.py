@@ -1,31 +1,40 @@
 #!/usr/bin/env python3
 """
-source_calibration.py -- one-off energy calibration for Experiment_3.
+source_calibration.py -- energy calibration of Experiment_3 from an alpha source.
 
 Experiment_3 has no calibration-standard foils. Its energy scale comes from a
-mixed 148Gd + 241Am alpha source measured with the same detector and
-digitizer settings (calibration/run36.root, tree Data_R, branch Energy).
+mixed 148Gd + 241Am alpha source measured with the same detector and digitizer
+settings. This side script (not part of rbs_analysis.py) uses the same plot
+style, spectrum reader and edge fit as rbs_analysis.py:
 
-1. Fits the 148Gd line (single) and the 241Am line group (three lines with
-   fixed relative intensities and energy spacings) with Gaussians that have
-   a low-energy exponential tail, the usual shape of alpha lines in silicon.
-2. Puts a line E = gain * x + offset through the two fitted positions
-   (x in digitizer units of the Energy branch, E in keV).
-3. Preview of the thickness analysis: fits the Ta edge of the sample runs
-   with the cliff function of rbs_analysis.py and converts it to energy. run33 is the 13C
-   layer on Ta, run35 the blank Ta substrate. On the covered substrate the
-   Ta edge lies below that of the blank by the energy the alphas lose in the
-   layer on the way in and out; the blank's edge, compared with K*E0, checks
-   the calibration and the beam energy.
+1. Reads the run list source_calibration.txt (in this folder): the alpha lines
+   of each source, the source peaks to fit and the sample edges to fit, each
+   with its fit window, plot range and binning.
+2. Fits every source peak with Gaussians that have a low-energy exponential
+   tail (the usual shape of alpha lines in silicon). A source with several
+   lines (241Am) is fitted as one group, with fixed energy spacings and
+   intensities.
+3. Fits the straight line E = gain*x + offset through the fitted positions
+   (rbs_analysis.fit_energy_calibration; x in digitizer units, E in keV).
+4. Preview of the thickness analysis: fits the Ta edge of each sample with the
+   cliff function of rbs_analysis.py and converts it to energy; reports the
+   edge shift between the covered sample and the blank, and the blank edge
+   against K*E0 (beam, energy and angle from ../setup.txt, mass from
+   mass_library.txt).
 
-Not part of rbs_analysis.py: alpha-source calibration (peak fitting) is a
-side route for this data set only. Run from anywhere:
-
+Usage
+-----
     python Data/Experiment_3/calibration/source_calibration.py
+    python Data/Experiment_3/calibration/source_calibration.py --show
+    python Data/Experiment_3/calibration/source_calibration.py --runs other_list.txt
 
-Outputs: Plots/Experiment_3/source_calibration_fits.png, source_calibrated_Ta_edges.png,
+Outputs: Plots/Experiment_3/source_calibration_fits.png, source_calibrated_Ta_edges.png;
          Outputs/Experiment_3/source_calibration.txt
 """
+
+import argparse
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -34,30 +43,94 @@ from scipy.optimize import curve_fit
 from scipy.special import erfcx
 
 HERE = Path(__file__).resolve().parent
-EXP = HERE.parent                      # Data/Experiment_3
-ROOT = EXP.parent.parent               # repository root
-sys.path.insert(0, str(ROOT))
-import rbs_analysis as rbs             # noqa: E402
+EXP_DIR = HERE.parent                          # Data/Experiment_3
+RBS_DIR = EXP_DIR.parent.parent                # repository root
+sys.path.insert(0, str(RBS_DIR))
+import rbs_analysis as rbs                     # noqa: E402
 
-BRANCH = "Data_R/Energy"
-SOURCE_RUN = HERE / "run36.root"
-SAMPLE_RUNS = {"run33": r"$^{13}$C on Ta", "run35": "Blank Ta"}   # samples/<run>.root
-PLOT_DIR = ROOT / "Plots" / "Experiment_3"
-OUT_DIR = ROOT / "Outputs" / "Experiment_3"
+RUN_LIST = HERE / "source_calibration.txt"
+SETUP = EXP_DIR / rbs.SETUP_FILE
+PLOT_DIR = rbs.PLOT_DIR / EXP_DIR.name
+OUTPUT_DIR = rbs.OUTPUT_DIR / EXP_DIR.name
 
-# Alpha energies (keV) and intensities (%), ENSDF / DDEP recommended values.
-GD148 = [(3182.69, 100.0)]
-AM241 = [(5485.56, 84.8), (5442.80, 13.1), (5388.23, 1.66)]
-
-# Beam and geometry of Experiment_3 (setup.txt)
-E0_KEV, ANGLE = 1987.0, 136.0
-MASS_HE4 = 4.002602
-EDGES = {"Ta": 180.94788, "O": 15.994915, "13C": 13.003355, "12C": 12.000000}
-
-BIN = 2                                # digitizer units per bin for the source fits
+# Starting values of the peak fit: sigma (bins), tail length (bins), tail fraction.
+PEAK_START = (4.0, 4.0, 0.3)
+FWHM_PER_SIGMA = 2.3548
 
 
-# ---------------------------------------------------------------- line shape
+# =============================================================================
+# 1. Run list
+# =============================================================================
+RUN_OPTIONS = ("bins", "range", "rebin", "source", "target", "label")
+
+
+def read_run_list(path):
+    """
+    source_calibration.txt -> {"lines": {source: [(E_keV, I_percent), ...]},
+    "sources": [run, ...], "edges": [run, ...]}. A run is a dict with file,
+    window, xlim, nbins, hist_range, rebin, source, target, label.
+    """
+    path = Path(path)
+    out = {"lines": {}, "sources": [], "edges": []}
+    section = None
+    with open(path) as handle:
+        for number, line in enumerate(handle, 1):
+            text = line.split("#", 1)[0].strip()
+            if not text:
+                continue
+            if text.startswith("[") and text.endswith("]"):
+                section = text[1:-1].strip()
+                if section not in out:
+                    raise ValueError(f"{path}, line {number}: unknown section [{section}]")
+                continue
+            try:
+                fields = shlex.split(text)
+                if section == "lines":
+                    source, energy, intensity = fields
+                    out["lines"].setdefault(source, []).append((float(energy), float(intensity)))
+                    continue
+                if section is None:
+                    raise ValueError("line before the first [section]")
+                options = dict(f.split("=", 1) for f in fields[1:] if "=" in f)
+                numbers = [float(f) for f in fields[1:] if "=" not in f]
+                unknown = set(options) - set(RUN_OPTIONS)
+                if unknown:
+                    raise ValueError(f"unknown option(s) {sorted(unknown)}")
+                if len(numbers) not in (2, 4):
+                    raise ValueError("expected fit_low fit_high [plot_low plot_high]")
+                file_part, _, obj = fields[0].partition(".root:")
+                file = str((path.parent / (file_part + ".root")).resolve()) + ":" + obj \
+                    if obj else str((path.parent / fields[0]).resolve())
+                run = {
+                    "file": file, "line": number,
+                    "window": tuple(numbers[:2]),
+                    "xlim": tuple(numbers[2:]) if len(numbers) == 4 else None,
+                    "nbins": int(options["bins"]) if "bins" in options else None,
+                    "hist_range": (tuple(float(v) for v in options["range"].split(":"))
+                                   if "range" in options else None),
+                    "rebin": int(options.get("rebin", 1)),
+                    "source": options.get("source"), "target": options.get("target"),
+                    "label": options.get("label"),
+                }
+                if section == "sources" and run["source"] is None:
+                    raise ValueError("source= is required in [sources]")
+                out[section].append(run)
+            except ValueError as exc:
+                raise ValueError(f"{path}, line {number}: {line.strip()!r}: {exc}") from exc
+    for run in out["sources"]:
+        if run["source"] not in out["lines"]:
+            raise ValueError(f"{path}, line {run['line']}: source={run['source']} not in [lines]")
+    return out
+
+
+def load(run):
+    return rbs.load_spectrum(run["file"], nbins=run["nbins"], hist_range=run["hist_range"],
+                             rebin=run["rebin"])
+
+
+# =============================================================================
+# 2. Source peaks
+# =============================================================================
 def tailed_gaussian(x, mu, sigma, tau, eta):
     """Unit-area Gaussian + low-side exponential tail (fraction eta, length tau)."""
     gauss = np.exp(-0.5 * ((x - mu) / sigma) ** 2) / (sigma * np.sqrt(2 * np.pi))
@@ -66,188 +139,216 @@ def tailed_gaussian(x, mu, sigma, tau, eta):
     return (1 - eta) * gauss + eta * tail
 
 
-def line_group(lines, gain):
-    """Model for a group of lines; positions follow the energy spacing / gain."""
+def line_group(lines, gain, bin_width):
+    """Model of a line group: positions follow the energy spacings / gain."""
     e_ref = lines[0][0]
     total = sum(i for _, i in lines)
 
-    def model(x, area, mu, sigma, tau, eta, bkg):
+    def model(x, area, mu, sigma, tau, eta, background):
         y = sum(i / total * tailed_gaussian(x, mu - (e_ref - e) / gain, sigma, tau, eta)
                 for e, i in lines)
-        return area * BIN * y + bkg
+        return area * bin_width * y + background
     return model
 
 
-def fit_group(x, n, dn, lines, gain, window):
+def fit_peak(spectrum, lines, gain, window):
+    """Fit one line group in the window; position = that of the first line."""
+    x, n, dn = spectrum["channels"], spectrum["counts"], spectrum["errors"]
     sel = (x >= window[0]) & (x <= window[1])
     xs, ns, err = x[sel], n[sel], dn[sel]
-    model = line_group(lines, gain)
-    mu0 = xs[np.argmax(ns)]
-    p0 = [ns.sum(), mu0, 8.0, 15.0, 0.3, 0.1]
-    bounds = ([0, window[0], 1, 1, 0, 0], [np.inf, window[1], 50, 200, 1, np.inf])
+    bin_width = float(np.median(np.diff(x)))
+    model = line_group(lines, gain, bin_width)
+    s0, t0, e0 = PEAK_START
+    p0 = [ns.sum(), xs[np.argmax(ns)], s0 * bin_width, t0 * bin_width, e0, 0.1]
+    bounds = ([0, window[0], 0.1 * bin_width, 0.1 * bin_width, 0, 0],
+              [np.inf, window[1], np.inf, np.inf, 1, np.inf])
     p, cov = curve_fit(model, xs, ns, p0=p0, sigma=err, absolute_sigma=True,
                        bounds=bounds, maxfev=20000)
     chi2 = float(np.sum(((ns - model(xs, *p)) / err) ** 2))
-    return {"p": p, "err": np.sqrt(np.diag(cov)), "chi2": chi2, "ndf": len(xs) - len(p),
-            "x": xs, "n": ns, "dn": err, "model": model}
+    ndf = len(xs) - len(p)
+    return {"params": p, "errors": np.sqrt(np.diag(cov)), "chi2": chi2, "ndf": ndf,
+            "reduced_chi2": chi2 / ndf, "window": window, "model": model}
 
 
-def kinematic_factor(m2):
-    return rbs.kinematic_factor(MASS_HE4, m2, ANGLE)
+def calibrate(spectra, runs, lines):
+    """
+    Fit all source peaks and the calibration line. The line spacing inside a
+    group depends on the gain, so the two are iterated.
+    """
+    def first_peak(spec, run):
+        x, n = spec["channels"], spec["counts"]
+        sel = (x >= run["window"][0]) & (x <= run["window"][1])
+        return x[sel][np.argmax(n[sel])]
+
+    points = [{"energy": lines[r["source"]][0][0], "x0": first_peak(s, r), "x0_err": 1.0}
+              for s, r in zip(spectra, runs)]
+    cal = rbs.fit_energy_calibration(points)
+    for _ in range(5):
+        fits = [fit_peak(s, lines[r["source"]], cal["gain"], r["window"])
+                for s, r in zip(spectra, runs)]
+        points = [{"name": r["source"], "energy": lines[r["source"]][0][0],
+                   "x0": f["params"][1], "x0_err": f["errors"][1]} for f, r in zip(fits, runs)]
+        cal = rbs.fit_energy_calibration(points)
+    return fits, cal
 
 
-# ---------------------------------------------------------------- plots
-def _legend(ax, title, x, y_top):
-    """Legend top right with the fit results as its title, as in rbs_analysis.py."""
-    legend = ax.legend(loc="upper right", title="\n".join(title))
-    rbs._make_room_for_legend(ax, legend, x, y_top)
+def to_energy(cal, x, x_err=None):
+    """E = gain*x + offset; with x_err also the uncertainty (calibration + x)."""
+    x = np.asarray(x, float)
+    e = cal["gain"] * x + cal["offset"]
+    if x_err is None:
+        return e
+    cov = cal["covariance"]
+    var = x ** 2 * cov[0, 0] + cov[1, 1] + 2 * x * cov[0, 1] + (cal["gain"] * x_err) ** 2
+    return e, np.sqrt(var)
 
 
-def plot_source_fits(fits, to_energy, gain):
+# =============================================================================
+# 3. Plots (style of rbs_analysis.plot_cliff_fit)
+# =============================================================================
+def _panel(ax, cal, spectrum, run, curve, legend_lines, data_label="Data"):
+    """Data points, red fit curve, fit results in the legend; x axis in keV."""
+    low, high = run["window"]
+    x = spectrum["channels"]
+    if run["xlim"] is not None:
+        mask = (x >= run["xlim"][0]) & (x <= run["xlim"][1])
+    else:
+        margin = rbs.FIT_PLOT_MARGIN * float(np.median(np.diff(x)))
+        mask = (x >= low - margin) & (x <= high + margin)
+    ex, y, dy = to_energy(cal, x[mask]), spectrum["counts"][mask], spectrum["errors"][mask]
+    ax.errorbar(ex, y, yerr=dy, **dict(rbs.DATA_STYLE, label=data_label))
+    fit_x = np.linspace(low, high, 500)
+    fit_y = curve(fit_x)
+    ax.plot(to_energy(cal, fit_x), fit_y, color="red", linewidth=2, zorder=5, label="Fit")
+    if run["xlim"] is not None:
+        ax.set_xlim(*to_energy(cal, run["xlim"]))
+    ax.set_xlabel("Energy (keV)")
+    ax.set_ylabel("Counts")
+    ax.grid(True)
+    legend = ax.legend(loc="upper right", title="\n".join(legend_lines))
+    rbs._make_room_for_legend(ax, legend, np.concatenate([ex, to_energy(cal, fit_x)]),
+                              np.concatenate([y + dy, fit_y]))
+
+
+def _fit_lines(result):
+    return [rf"$\chi^2$/ndf: {result['reduced_chi2']:.2f}",
+            rf"$\chi^2$: {result['chi2']:.2f}, ndf: {result['ndf']}"]
+
+
+def plot_source_fits(cal, spectra, runs, fits, show=False):
     import matplotlib.pyplot as plt
     w, h = rbs.FIGSIZE
-    fig, axes = plt.subplots(1, 2, figsize=(2 * w, h))
-    for ax, (label, f) in zip(axes, fits):
-        p, e = f["p"], f["err"]
-        ex = to_energy(f["x"])
-        ax.errorbar(ex, f["n"], yerr=f["dn"], **rbs.DATA_STYLE)
-        xf = np.linspace(f["x"][0], f["x"][-1], 600)
-        yf = f["model"](xf, *p)
-        ax.plot(to_energy(xf), yf, color="red", linewidth=2, zorder=5, label="Fit")
-        ax.set_title(label)
-        ax.set_xlabel("Energy (keV)")
-        ax.set_ylabel("Counts")
-        ax.grid(True)
-        _legend(ax, [rf"$\chi^2$/ndf: {f['chi2'] / f['ndf']:.2f}",
-                     rf"$\chi^2$: {f['chi2']:.2f}, ndf: {f['ndf']}",
-                     rf"$x$ = {p[1]:.2f} $\pm$ {e[1]:.2f} ch",
-                     rf"FWHM = {2.3548 * p[2] * gain:.1f} $\pm$ {2.3548 * e[2] * gain:.1f} keV"],
-                np.concatenate([ex, to_energy(xf)]), np.concatenate([f["n"] + f["dn"], yf]))
+    fig, axes = plt.subplots(1, len(runs), figsize=(w * len(runs), h), squeeze=False)
+    for ax, spec, run, fit in zip(axes[0], spectra, runs, fits):
+        p, e = fit["params"], fit["errors"]
+        _panel(ax, cal, spec, run, lambda xx: fit["model"](xx, *p), _fit_lines(fit) + [
+            rf"$x$ = {p[1]:.2f} $\pm$ {e[1]:.2f} ch",
+            rf"FWHM = {FWHM_PER_SIGMA * p[2] * cal['gain']:.1f} $\pm$ "
+            rf"{FWHM_PER_SIGMA * e[2] * cal['gain']:.1f} keV"])
+        ax.set_title(run["label"] or run["source"])
     fig.tight_layout()
-    return rbs._save(fig, PLOT_DIR / "source_calibration_fits.png", show=False)
+    return rbs._save(fig, PLOT_DIR / "source_calibration_fits.png", show)
 
 
-def plot_edges(edges, to_energy, gain):
+def plot_edges(cal, spectra, runs, results, show=False):
     import matplotlib.pyplot as plt
     w, h = rbs.FIGSIZE
-    fig, axes = plt.subplots(1, 2, figsize=(2 * w, h), sharex=True)
-    for ax, (stem, what, spec, res) in zip(axes, edges):
-        low, high = res["window"]
-        ch = spec["channels"]
-        margin = rbs.FIT_PLOT_MARGIN * float(np.median(np.diff(ch)))
-        m = (ch >= low - margin) & (ch <= high + margin)
-        x, y, dy = to_energy(ch[m]), spec["counts"][m], spec["errors"][m]
+    fig, axes = plt.subplots(1, len(runs), figsize=(w * len(runs), h), squeeze=False)
+    for ax, spec, run, res in zip(axes[0], spectra, runs, results):
         p, e = res["params"], res["errors"]
-        e_edge, e_err = to_energy(p[1], e[1], with_error=True)
-        ax.errorbar(x, y, yerr=dy, **dict(rbs.DATA_STYLE, label=f"{what} ({stem})"))
-        xf = np.linspace(low, high, 500)
-        yf = rbs.cliff_function(xf, *p)
-        ax.plot(to_energy(xf), yf, color="red", linewidth=2, zorder=5, label="Fit")
-        ax.set_xlabel("Energy (keV)")
-        ax.set_ylabel("Counts")
-        ax.grid(True)
-        _legend(ax, [rf"$\chi^2$/ndf: {res['reduced_chi2']:.2f}",
-                     rf"$\chi^2$: {res['chi2']:.2f}, ndf: {res['ndf']}",
-                     rf"$E_\mathrm{{edge}}$ = {e_edge:.1f} $\pm$ {e_err:.1f} keV",
-                     rf"$\sigma$ = {p[2] * gain:.1f} $\pm$ {e[2] * gain:.1f} keV"],
-                np.concatenate([x, to_energy(xf)]), np.concatenate([y + dy, yf]))
+        e_edge, e_err = to_energy(cal, p[1], e[1])
+        _panel(ax, cal, spec, run, lambda xx: rbs.cliff_function(xx, *p), _fit_lines(res) + [
+            rf"$E_\mathrm{{edge}}$ = {e_edge:.1f} $\pm$ {e_err:.1f} keV",
+            rf"$\sigma$ = {p[2] * cal['gain']:.1f} $\pm$ {e[2] * cal['gain']:.1f} keV"],
+            data_label=run["label"] or Path(run["file"].split(":")[0]).stem)
     fig.tight_layout()
-    return rbs._save(fig, PLOT_DIR / "source_calibrated_Ta_edges.png", show=False)
+    return rbs._save(fig, PLOT_DIR / "source_calibrated_Ta_edges.png", show)
 
 
-# ---------------------------------------------------------------- main
-def main():
+# =============================================================================
+# 4. Main
+# =============================================================================
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--runs", default=str(RUN_LIST), help="run list (default: %(default)s)")
+    parser.add_argument("--show", action="store_true", help="show the plots on screen")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     import matplotlib
-    matplotlib.use("Agg")
+    if not args.show:
+        matplotlib.use("Agg")
     rbs.set_plot_style()
     PLOT_DIR.mkdir(parents=True, exist_ok=True)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    src = rbs.load_spectrum(f"{SOURCE_RUN}:{BRANCH}", nbins=32768 // BIN, hist_range=(0, 32768))
-    x, n, dn = src["channels"], src["counts"], src["errors"]
+    run_list = read_run_list(args.runs)
+    lines = run_list["lines"]
+    src_runs = run_list["sources"]
+    src_spectra = [load(r) for r in src_runs]
+    fits, cal = calibrate(src_spectra, src_runs, lines)
 
-    # starting gain from the peak maxima, then iterate (the Am line spacing depends on it)
-    def peak_max(lo, hi):
-        s = (x >= lo) & (x <= hi)
-        return x[s][np.argmax(n[s])]
-    x_gd, x_am = peak_max(2000, 2400), peak_max(3500, 4000)
-    gain = (AM241[0][0] - GD148[0][0]) / (x_am - x_gd)
-    for _ in range(5):
-        gd = fit_group(x, n, dn, GD148, gain, (x_gd - 80, x_gd + 40))
-        am = fit_group(x, n, dn, AM241, gain, (x_am - 120, x_am + 50))
-        (mg, sg), (ma, sa) = (gd["p"][1], gd["err"][1]), (am["p"][1], am["err"][1])
-        gain = (AM241[0][0] - GD148[0][0]) / (ma - mg)
-    offset = GD148[0][0] - gain * mg
-    # uncertainties from the two fitted positions (line energies: <0.15 keV, neglected)
-    dg_dmg = gain / (ma - mg)
-    dg_dma = -gain / (ma - mg)
-    gain_err = np.hypot(dg_dmg * sg, dg_dma * sa)
-    db_dmg = -gain - mg * dg_dmg
-    db_dma = -mg * dg_dma
-    offset_err = np.hypot(db_dmg * sg, db_dma * sa)
-    cov_gb = dg_dmg * db_dmg * sg ** 2 + dg_dma * db_dma * sa ** 2
+    report = []
+    out = report.append
+    out(f"Energy calibration of {EXP_DIR.name} from alpha-source peaks ({Path(args.runs).name})")
+    out("x in digitizer units (Energy branch), E in keV.\n")
+    for run, fit in zip(src_runs, fits):
+        p, e = fit["params"], fit["errors"]
+        out(f"{run['source']:>6}: x({lines[run['source']][0][0]:.2f} keV) = {p[1]:.2f} ± {e[1]:.2f}, "
+            f"sigma = {p[2]:.2f} ± {e[2]:.2f}, tail fraction {p[4]:.2f}, tail length {p[3]:.1f}, "
+            f"chi2/ndf = {fit['chi2']:.1f}/{fit['ndf']}  (window {run['window'][0]:g}-{run['window'][1]:g})")
+    out(f"\ngain   = {cal['gain']:.5f} ± {cal['gain_err']:.5f} keV per digitizer unit")
+    out(f"offset = {cal['offset']:.2f} ± {cal['offset_err']:.2f} keV   (corr {cal['correlation']:+.3f}, "
+        f"chi2/ndf = {cal['chi2']:.2f}/{cal['ndf']})")
+    plot_source_fits(cal, src_spectra, src_runs, fits, args.show)
 
-    def to_energy(ch, ch_err=0.0, with_error=False):
-        e = gain * np.asarray(ch) + offset
-        if not with_error:
-            return e
-        var = (ch * gain_err) ** 2 + offset_err ** 2 + 2 * ch * cov_gb + (gain * ch_err) ** 2
-        return e, np.sqrt(var)
+    # Edges of the samples
+    edge_runs = run_list["edges"]
+    if edge_runs:
+        setup = rbs.read_setup(SETUP)
+        library = rbs.read_mass_library()
+        m1 = rbs.beam_mass(setup["beam"], library) if setup else None
+        if setup and setup["energy"] and setup["angle"]:
+            out(f"\nBeam {setup['beam']}, E0 = {setup['energy'] * 1000:g} keV, "
+                f"angle {setup['angle']:g} deg ({SETUP.name})")
+        out("Edges (cliff fit of rbs_analysis.py):")
+        edge_spectra = [load(r) for r in edge_runs]
+        results, edges = [], []
+        for run, spec in zip(edge_runs, edge_spectra):
+            res = rbs.fit_cliff(spec, run["window"])
+            results.append(res)
+            x0, x0e = res["params"][1], res["errors"][1]
+            e_edge, e_err = to_energy(cal, x0, x0e)
+            edges.append((x0, x0e))
+            name = re.sub(r"\$\^\{(\w+)\}\$", r"\1", run["label"] or run["file"])
+            text = (f"  {name}: x0 = {x0:.2f} ± {x0e:.2f} -> E = {e_edge:.1f} ± {e_err:.1f} keV, "
+                    f"sigma = {res['params'][2] * cal['gain']:.1f} keV, "
+                    f"chi2/ndf = {res['chi2']:.1f}/{res['ndf']}")
+            target = rbs.run_target(run, library)
+            if target and m1 and setup["energy"] and setup["angle"]:
+                ke0 = rbs.kinematic_factor(m1, target["mass"], setup["angle"]) * setup["energy"] * 1000
+                text += f", K*E0({target['label']}) - E = {ke0 - e_edge:.1f} ± {e_err:.1f} keV"
+            out(text)
+        if len(edges) == 2:
+            (x1, s1), (x2, s2) = edges
+            shift = cal["gain"] * (x2 - x1)
+            shift_err = np.hypot(cal["gain"] * np.hypot(s1, s2), cal["gain_err"] * (x2 - x1))
+            out(f"\nEdge shift (second - first edge in the run list): {shift:.1f} ± {shift_err:.1f} keV")
+            out("For a covered sample and its blank this is the energy lost in the layer (in and")
+            out("out); as a difference of two edges it does not depend on the calibration offset.")
+        plot_edges(cal, edge_spectra, edge_runs, results, args.show)
 
-    lines = []
-    out = lines.append
-    out("Experiment_3 energy calibration from a mixed 148Gd + 241Am alpha source (run36)")
-    out(f"Energy branch binned {BIN} digitizer units per bin; x below in digitizer units.\n")
-    for name, f, grp in (("148Gd", gd, GD148), ("241Am", am, AM241)):
-        p, e = f["p"], f["err"]
-        out(f"{name}: x({grp[0][0]:.2f} keV) = {p[1]:.2f} ± {e[1]:.2f}, sigma = {p[2]:.2f} ± {e[2]:.2f}, "
-            f"tail fraction {p[4]:.2f}, tail length {p[3]:.1f}, chi2/ndf = {f['chi2']:.1f}/{f['ndf']}")
-    out(f"\ngain   = {gain:.5f} ± {gain_err:.5f} keV per digitizer unit")
-    out(f"offset = {offset:.2f} ± {offset_err:.2f} keV   (corr {cov_gb / (gain_err * offset_err):+.3f})")
-    out(f"resolution (Gd line): FWHM = {2.3548 * gd['p'][2] * gain:.1f} keV")
-    plot_source_fits([(r"$^{148}$Gd", gd), (r"$^{241}$Am", am)], to_energy, gain)
-
-    # ------------------------------------------------ preview: Ta edges in energy
-    out(f"\nSurface-edge energies K*E0 (4He, E0 = {E0_KEV:g} keV, {ANGLE:g} deg) and their x:")
-    edge_e = {}
-    for el, m2 in EDGES.items():
-        k = kinematic_factor(m2)
-        edge_e[el] = k * E0_KEV
-        out(f"  {el:>4}: K = {k:.5f}, K*E0 = {k * E0_KEV:8.1f} keV, x = {(k * E0_KEV - offset) / gain:7.1f}")
-    out("  (these lie below the Gd line: the calibration is extrapolated down to them)")
-
-    out("\nTa edge of the samples (cliff fit, 8 digitizer units per bin):")
-    x_ta = (edge_e["Ta"] - offset) / gain
-    edges, edge = [], {}
-    for stem, what in SAMPLE_RUNS.items():
-        run = EXP / "samples" / f"{stem}.root"
-        spec = rbs.load_spectrum(f"{run}:{BRANCH}", nbins=32768 // 8, hist_range=(0, 32768),
-                                 name=stem)
-        win = rbs.find_edge_window(spec, (x_ta - 200, x_ta + 100))
-        res = rbs.fit_cliff(spec, win)
-        x0, x0e = res["params"][1], res["errors"][1]
-        e_edge, e_err = to_energy(x0, x0e, with_error=True)
-        edge[stem] = (x0, x0e)
-        edges.append((stem, what, spec, res))
-        plain = what.replace("$^{13}$", "13")
-        out(f"  {stem} ({plain}): x0 = {x0:.2f} ± {x0e:.2f}  ->  E = {e_edge:.1f} ± {e_err:.1f} keV, "
-            f"K*E0 - E = {edge_e['Ta'] - e_edge:.1f} ± {e_err:.1f} keV, "
-            f"sigma = {res['params'][2] * gain:.1f} keV, chi2/ndf = {res['chi2']:.1f}/{res['ndf']}")
-    plot_edges(edges, to_energy, gain)
-
-    (xc, xce), (xb, xbe) = edge["run33"], edge["run35"]
-    shift = gain * (xb - xc)
-    shift_err = np.hypot(gain * np.hypot(xce, xbe), gain_err * (xb - xc))
-    out(f"\nTa-edge shift, blank (run35) - covered (run33): {shift:.1f} ± {shift_err:.1f} keV")
-    out("This is the energy lost in the 13C layer (in and out), the input to the thickness")
-    out("determination (not done here). As a difference of two edges it does not depend on")
-    out("the calibration offset, nor (to first order) on the beam energy. The blank's edge")
-    out("against K*E0 checks the calibration and the nominal beam energy together.")
-    text = "\n".join(lines) + "\n"
+    text = "\n".join(report) + "\n"
     print(text)
-    (OUT_DIR / "source_calibration.txt").write_text(f"# {rbs._provenance()}\n" + text)
-    print(f"Plots: {PLOT_DIR}/source_calibration_fits.png, source_calibrated_Ta_edges.png")
+    path = OUTPUT_DIR / "source_calibration.txt"
+    path.write_text(f"# {rbs._provenance()}\n" + text)
+    print(f"Results: {rbs._relative(path)}")
+    print(f"Plots:   {rbs._relative(PLOT_DIR / 'source_calibration_fits.png')}, "
+          f"{rbs._relative(PLOT_DIR / 'source_calibrated_Ta_edges.png')}")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

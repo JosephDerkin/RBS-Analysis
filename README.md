@@ -135,7 +135,8 @@ rbs.plot_cliff_fit(spec, result)
   determination (to come). Event-by-event CoMPASS files (tree `Data_R`, branch `Energy`). No
   calibration standards were measured; the energy scale comes from a mixed ¹⁴⁸Gd + ²⁴¹Am alpha
   source (`calibration/run36.root`) through the side script
-  `calibration/source_calibration.py` (peak fits; not part of `rbs_analysis.py`). The Ta edge
+  `calibration/source_calibration.py` (peak fits; not part of `rbs_analysis.py`), whose fit windows,
+  plot ranges, binning and alpha-line energies are set in its run list `calibration/source_calibration.txt`. The Ta edge
   of the covered sample lies 37.8 ± 0.8 keV below that of the blank.
 
 ## Write-up and Overleaf

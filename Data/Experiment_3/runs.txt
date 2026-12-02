@@ -13,5 +13,5 @@
 # the side script calibration/source_calibration.py (peak fits, not part of
 # rbs_analysis.py). Here the samples' Ta edges are only fitted.
 
-samples/run33.root:Data_R/Energy   auto   0 1600   bins=4096 range=0:32768   role=thickness
-samples/run35.root:Data_R/Energy   auto   0 1600   bins=4096 range=0:32768   role=thickness
+samples/run33.root:Data_R/Energy   1060 1300   0 1600   bins=4096 range=0:32768   role=thickness
+samples/run35.root:Data_R/Energy   1084 1308   0 1600   bins=4096 range=0:32768   role=thickness
