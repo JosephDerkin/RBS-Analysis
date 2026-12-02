@@ -1,7 +1,7 @@
 # Beam and detector for the runs in this folder (energy calibration).
 # Written by rbs_analysis.py; edit it here, or run with --ask. Leave a value
 # empty if it is not known: the calibration is then skipped.
-# Experiment 3: beam energy and scattering angle still to be filled in.
+# Experiment 3: 4He, 1987 keV, detector at 136 degrees.
 beam   = 4He       # name from mass_library.txt [beams], or m1 in u
-energy =           # beam energy E0 in MeV
-angle  =           # scattering angle in degrees
+energy = 1.987     # beam energy E0 in MeV
+angle  = 136       # scattering angle in degrees

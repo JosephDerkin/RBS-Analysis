@@ -130,10 +130,13 @@ rbs.plot_cliff_fit(spec, result)
   `run008_raw.root` (event-by-event tree). With the binning in `runs.txt` the text file and the
   tree give the identical fit. Beam energy and angle are not known and all three runs are the
   same Au edge, so this example shows the "calibration skipped" message.
-* **Experiment_3** (being set up): thin ¹³C layer on a thick Ta substrate, ⁴He beam, for the
-  thickness determination. `samples/run33.root` and `samples/run35.root` are event-by-event
-  CoMPASS files (tree `Data_R`, branch `Energy`); the calibration runs (`calibration/`), the beam
-  energy and the scattering angle are still to be added, so its run list has no active lines yet.
+* **Experiment_3**: thin ¹³C layer on a thick Ta substrate (`samples/run33.root`) and the blank Ta
+  substrate (`samples/run35.root`), 1987 keV ⁴He, detector at 136°, for the thickness
+  determination (to come). Event-by-event CoMPASS files (tree `Data_R`, branch `Energy`). No
+  calibration standards were measured; the energy scale comes from a mixed ¹⁴⁸Gd + ²⁴¹Am alpha
+  source (`calibration/run36.root`) through the side script
+  `calibration/alpha_source_calibration.py` (peak fits; not part of `rbs_analysis.py`). The Ta edge
+  of the covered sample lies 37.8 ± 0.8 keV below that of the blank.
 
 ## Write-up and Overleaf
 

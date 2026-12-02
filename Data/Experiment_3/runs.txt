@@ -1,15 +1,17 @@
 # Run list for rbs_analysis.py (format: see Experiment_1/runs.txt).
 #
 # Experiment 3: thin 13C layer on a thick Ta substrate (thickness measurement).
-# 4He beam; beam energy and scattering angle: setup.txt.
-#   calibration/   energy-calibration standards       role=calibration (default)
-#   samples/       13C on thick Ta: run33, run35      role=thickness
+# 4He, 1987 keV, detector at 136 degrees (setup.txt).
+#   calibration/   run36.root: mixed 148Gd + 241Am alpha source
+#   samples/       run33.root: 13C on thick Ta; run35.root: blank Ta substrate
+#                  (reference for the Ta-edge shift)              role=thickness
 # All files are event-by-event ROOT files: tree Data_R, branch Energy
-# (digitizer units, 0-32767).
+# (digitizer units, 0-32767), binned here 8 units per bin; x in digitizer units.
 #
-# Not active yet: the calibration runs are still to be added, and the
-# thickness analysis is not written yet. Bins, ranges and windows to be chosen.
-#
-# calibration/runNN.root:Data_R/Energy   auto   bins=...  range=...  target=...
-# samples/run33.root:Data_R/Energy       auto   bins=...  range=...  role=thickness
-# samples/run35.root:Data_R/Energy       auto   bins=...  range=...  role=thickness
+# No calibration standards were measured, so rbs_analysis.py cannot calibrate this
+# experiment from edges. The energy scale comes from the alpha source instead, with
+# the side script calibration/alpha_source_calibration.py (peak fits, not part of
+# rbs_analysis.py). Here the samples' Ta edges are only fitted.
+
+samples/run33.root:Data_R/Energy   auto   0 1600   bins=4096 range=0:32768   role=thickness
+samples/run35.root:Data_R/Energy   auto   0 1600   bins=4096 range=0:32768   role=thickness
