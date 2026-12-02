@@ -22,6 +22,12 @@ rbs_analysis.py -- general-purpose Rutherford Backscattering (RBS) spectrum tool
    (Plots/energy_calibration.png, Outputs/energy_calibration.txt/.csv).
    Missing information is asked for in the terminal; without it the
    calibration is skipped with a message saying what is missing.
+6. Run roles: every run in runs.txt is a calibration run (role=calibration,
+   the default) or a sample run (role=thickness). Sample runs are fitted and
+   plotted like any other but never enter the energy calibration; they are
+   the input of the thickness determination (to come). Within an experiment
+   folder, calibration runs are kept in calibration/ and sample runs in
+   samples/.
 
 The fit function and the meaning of every reported number are described in
 Docs/RBS_cliff_fit_method.pdf.
@@ -601,7 +607,7 @@ def plot_cliff_fit(spectrum, result, show=False, plot_dir=PLOT_DIR):
 # 6. Output tables
 # =============================================================================
 RESULT_COLUMNS = [
-    "name", "file", "target", "fit_low", "fit_high", "window_source", "n_points",
+    "name", "file", "role", "target", "fit_low", "fit_high", "window_source", "n_points",
     "slope_fitted",
     "x0_ch", "x0_err_ch", "sigma_ch", "sigma_err_ch",
     "alpha_per_ch", "alpha_err_per_ch", "scale", "scale_err",
@@ -848,6 +854,7 @@ def ask_targets(runs, library, ask_all=False):
     Ask for the target of every run that has none (every run if ask_all),
     then offer to write the answers into runs.txt as target=<id> / mass=<u>.
     """
+    runs = [r for r in runs if r.get("role", "calibration") == "calibration"]
     todo = [r for r in runs if ask_all or (r.get("target") is None and r.get("mass") is None)]
     if not todo:
         return
@@ -945,6 +952,10 @@ def energy_calibration(rows, setup, setup_path, library, title, plot_dir, output
     rows: results of analyse_runs (with the run's target attached).
     """
     print("Energy calibration:")
+    samples = [r["name"] for r in rows if r.get("role", "calibration") != "calibration"]
+    rows = [r for r in rows if r.get("role", "calibration") == "calibration"]
+    if samples:
+        print(f"   sample runs (role=thickness, not used): {', '.join(samples)}")
     missing = []
     if setup is None:
         missing.append(f"no {_relative(setup_path)}: run again to be asked for the beam, "
@@ -1116,7 +1127,8 @@ def plot_energy_calibration(cal, title, plot_dir=PLOT_DIR, show=False):
 # =============================================================================
 # 8. Run list and command line
 # =============================================================================
-RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass", "calibrate")
+RUN_OPTIONS = ("name", "rebin", "bins", "range", "target", "mass", "calibrate", "role")
+RUN_ROLES = ("calibration", "thickness")  # role=; calibration is the default
 
 
 def read_run_list(path):
@@ -1127,7 +1139,9 @@ def read_run_list(path):
     are key=value words: name=..., rebin=N, for event-mode ROOT data
     bins=N and range=LOW:HIGH, and for the energy calibration target=<id>
     (mass_library.txt) or mass=<m2 in u>, and calibrate=no for a run that is
-    shown as a cross-check but left out of the calibration fit.
+    shown as a cross-check but left out of the calibration fit. role= is
+    calibration (default) or thickness: a thickness (sample) run is fitted
+    and plotted but never used in the energy calibration.
     """
     path = Path(path)
     runs = []
@@ -1156,11 +1170,14 @@ def read_run_list(path):
                 calibrate = options.get("calibrate", "yes").lower()
                 if calibrate not in ("yes", "no"):
                     raise ValueError("calibrate= must be yes or no")
+                role = options.get("role", "calibration").lower()
+                if role not in RUN_ROLES:
+                    raise ValueError(f"role= must be one of {', '.join(RUN_ROLES)}")
                 runs.append({
                     "file": path.parent / fields[0], "label": options.get("name", fields[0]),
                     "run_list": path, "line": number,
                     "target": options.get("target"), "mass": options.get("mass"),
-                    "calibrate": calibrate == "yes",
+                    "calibrate": calibrate == "yes", "role": role,
                     "window": window, "xlim": xlim,
                     "name": options.get("name"),
                     "rebin": int(options.get("rebin", 1)),
@@ -1246,6 +1263,7 @@ def analyse_runs(runs, args, plot_dir, output_dir, alpha_bounds, library=None):
         row["target_info"] = run_target(run, library) if library else None
         row["target"] = row["target_info"]["label"] if row["target_info"] else ""
         row["calibrate"] = run.get("calibrate", True)
+        row["role"] = run.get("role", "calibration")
         rows.append(row)
         plot_cliff_fit(spec, result, show=args.show, plot_dir=plot_dir)
         p, e = result["params"], result["errors"]

@@ -1,0 +1,15 @@
+# Run list for rbs_analysis.py (format: see Experiment_1/runs.txt).
+#
+# Experiment 3: thin 13C layer on a thick Ta substrate (thickness measurement).
+# 4He beam; beam energy and scattering angle: setup.txt.
+#   calibration/   energy-calibration standards       role=calibration (default)
+#   samples/       13C on thick Ta: run33, run35      role=thickness
+# All files are event-by-event ROOT files: tree Data_R, branch Energy
+# (digitizer units, 0-32767).
+#
+# Not active yet: the calibration runs are still to be added, and the
+# thickness analysis is not written yet. Bins, ranges and windows to be chosen.
+#
+# calibration/runNN.root:Data_R/Energy   auto   bins=...  range=...  target=...
+# samples/run33.root:Data_R/Energy       auto   bins=...  range=...  role=thickness
+# samples/run35.root:Data_R/Energy       auto   bins=...  range=...  role=thickness

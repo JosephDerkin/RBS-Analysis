@@ -14,7 +14,7 @@ Section 6.2.2, [doi:10.1016/0370-1573(82)90079-5](https://doi.org/10.1016/0370-1
 |---|---|
 | `rbs_analysis.py` | the program: read spectra, plot them, fit the edges, energy calibration |
 | `mass_library.txt` | beam and target masses for the kinematic factor, with a call number (id) per target |
-| `Data/<experiment>/` | spectra, the run list `runs.txt` and the beam setup `setup.txt` of one experiment |
+| `Data/<experiment>/` | the run list `runs.txt` and the beam setup `setup.txt` of one experiment, with its spectra; in an experiment that has both kinds of run, `calibration/` (energy-calibration standards) and `samples/` (runs to be analysed, e.g. for thickness) |
 | `Plots/<experiment>/` | `<run>.png` (spectrum) and `<run>_fitted.png` (fit); created when you run |
 | `Outputs/<experiment>/` | `cliff_fit_results.csv` (every number), `cliff_fit_summary.txt` (readable table), `energy_calibration.txt/.csv`; created when you run |
 | `Docs/` | write-up `RBS_cliff_fit_method.pdf`, its source, `rbs.zip` for Overleaf, build scripts |
@@ -53,8 +53,13 @@ fork; suggestions back are welcome as pull requests or issues.
 
   `auto` in place of the fit window lets the program choose it. Options: `name=...`, `rebin=N`,
   `bins=N`, `range=LOW:HIGH`, and for the calibration `target=ID` (from `mass_library.txt`) or
-  `mass=M2` (target mass in u), and `calibrate=no` for a cross-check run. Windows and plot ranges are in the x units of each spectrum
+  `mass=M2` (target mass in u), and `calibrate=no` for a cross-check run, and `role=` (see below). Windows and plot ranges are in the x units of each spectrum
   (channels of a text file, bin centres of a TH1, recorded values of event data).
+* **Run roles**: `role=calibration` (the default) or `role=thickness`. A thickness run is a sample
+  (for example a thin layer on a thick backing): it is fitted and plotted like any other run, but is
+  never used in the energy calibration and is not asked for a target. The thickness determination
+  itself is still to be written. File paths in `runs.txt` are relative to its folder, so a run in a
+  subfolder is written `samples/run33.root:Data_R/Energy`.
 * **Beam setup** `Data/<experiment>/setup.txt`: beam (default `4He`), beam energy in MeV and
   scattering angle in degrees. Leave a value empty if it is not known.
 
@@ -125,6 +130,10 @@ rbs.plot_cliff_fit(spec, result)
   `run008_raw.root` (event-by-event tree). With the binning in `runs.txt` the text file and the
   tree give the identical fit. Beam energy and angle are not known and all three runs are the
   same Au edge, so this example shows the "calibration skipped" message.
+* **Experiment_3** (being set up): thin ¹³C layer on a thick Ta substrate, ⁴He beam, for the
+  thickness determination. `samples/run33.root` and `samples/run35.root` are event-by-event
+  CoMPASS files (tree `Data_R`, branch `Energy`); the calibration runs (`calibration/`), the beam
+  energy and the scattering angle are still to be added, so its run list has no active lines yet.
 
 ## Write-up and Overleaf
 
