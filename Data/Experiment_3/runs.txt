@@ -10,7 +10,7 @@
 #
 # No calibration standards were measured, so rbs_analysis.py cannot calibrate this
 # experiment from edges. The energy scale comes from the alpha source instead, with
-# the side script calibration/alpha_source_calibration.py (peak fits, not part of
+# the side script calibration/source_calibration.py (peak fits, not part of
 # rbs_analysis.py). Here the samples' Ta edges are only fitted.
 
 samples/run33.root:Data_R/Energy   auto   0 1600   bins=4096 range=0:32768   role=thickness
